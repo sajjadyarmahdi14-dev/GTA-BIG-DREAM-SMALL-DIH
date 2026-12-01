@@ -1,0 +1,196 @@
+import type { SurfaceType } from '../core/Types.ts';
+
+export class AudioSystem {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private ambientGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private volume = 0.7;
+  private paused = false;
+
+  public unlock(): void {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+
+    const AudioCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return;
+
+    try {
+      this.ctx = new AudioCtor();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.volume;
+      this.masterGain.connect(this.ctx.destination);
+
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+      this.startCityAmbience();
+    } catch {
+      this.ctx = null;
+      this.masterGain = null;
+    }
+  }
+
+  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      // Gentle pink-ish smoothing
+      data[i] = (lastOut + 0.08 * white) / 1.08;
+      lastOut = data[i];
+    }
+    return buffer;
+  }
+
+  private startCityAmbience(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 340;
+
+    this.ambientGain = this.ctx.createGain();
+    this.ambientGain.gain.value = this.paused ? 0.0 : 0.055;
+
+    src.connect(filter);
+    filter.connect(this.ambientGain);
+    this.ambientGain.connect(this.masterGain);
+    src.start();
+  }
+
+  public setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (this.ambientGain && this.ctx) {
+      this.ambientGain.gain.setTargetAtTime(
+        paused ? 0.0 : 0.055,
+        this.ctx.currentTime,
+        0.08,
+      );
+    }
+  }
+
+  public playFootstep(surface: SurfaceType, sprinting: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.volume <= 0.01) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = surface === 'GRASS' ? 0.9 : 1.8;
+
+    let freq = 650;
+    let peak = sprinting ? 0.16 : 0.1;
+    switch (surface) {
+      case 'ASPHALT':
+        freq = 720;
+        break;
+      case 'SIDEWALK':
+      case 'PLAZA':
+        freq = 920;
+        break;
+      case 'GRASS':
+        freq = 380;
+        peak *= 0.8;
+        break;
+      case 'PROP':
+        freq = 540;
+        break;
+    }
+    filter.frequency.value = freq * (0.92 + Math.random() * 0.16);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    const offset = Math.random() * 1.4;
+    src.start(now, offset, 0.1);
+  }
+
+  public playJump(): void {
+    if (!this.ctx || !this.masterGain || this.volume <= 0.01) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.09);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.07, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public playLand(impactSpeed: number): void {
+    if (!this.ctx || !this.masterGain || this.volume <= 0.01) return;
+    if (this.ctx.state !== 'running') return;
+
+    const strength = Math.min(1, Math.max(0.25, impactSpeed / 14));
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.16 * strength, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  public playUiClick(): void {
+    if (!this.ctx || !this.masterGain || this.volume <= 0.01) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.04);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+}

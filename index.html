@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GTA: BIG DREAM SMALL DIH</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <div id="loading-screen" class="overlay-screen">
+        <div class="loading-card">
+          <div class="brand-kicker">SUNBELT SANDBOX ENGINE • PHASE 1</div>
+          <h1 class="brand-title">GTA: BIG DREAM<br />SMALL DIH</h1>
+          <div class="loading-bar-track">
+            <div id="loading-bar-fill" class="loading-bar-fill"></div>
+          </div>
+          <p id="loading-status" class="loading-status">Initializing 3D World &amp; Physics...</p>
+        </div>
+      </div>
+
+      <div id="hud" class="hud hidden" aria-live="polite">
+        <div class="hud-top-right">
+          <div class="hud-money" id="hud-money">$0</div>
+          <div class="hud-stat-row">
+            <span class="hud-stat-label">HP</span>
+            <div class="hud-bar-track">
+              <div id="hud-health-fill" class="hud-bar-fill health-fill" style="width: 100%"></div>
+            </div>
+            <span id="hud-health-text" class="hud-stat-val">100</span>
+          </div>
+          <div class="hud-stat-row">
+            <span class="hud-stat-label">STAM</span>
+            <div class="hud-bar-track">
+              <div id="hud-stamina-fill" class="hud-bar-fill stamina-fill" style="width: 100%"></div>
+            </div>
+            <span id="hud-stamina-text" class="hud-stat-val">100</span>
+          </div>
+          <div class="hud-meta">
+            <span id="hud-district">DOWNTOWN SUNVIEW</span>
+            <span id="hud-speed">0.0 m/s • IDLE</span>
+          </div>
+          <div class="hud-coords" id="hud-coords">X 0.0 • Y 0.0 • Z 0.0 • 60 FPS</div>
+        </div>
+
+        <div class="hud-bottom-left">
+          <div class="minimap-frame">
+            <canvas id="minimap-canvas" width="184" height="184"></canvas>
+            <div class="minimap-north">N</div>
+          </div>
+          <div class="minimap-caption" id="hud-surface">SURFACE: PAVEMENT</div>
+        </div>
+
+        <div class="hud-bottom-center" id="controls-banner">
+          <span>Click viewport to lock mouse (or drag to look)</span>
+          <span class="sep">•</span>
+          <span><b>WASD</b> Move</span>
+          <span class="sep">•</span>
+          <span><b>Shift</b> Sprint</span>
+          <span class="sep">•</span>
+          <span><b>Space</b> Jump</span>
+          <span class="sep">•</span>
+          <span><b>Esc</b> Pause</span>
+        </div>
+      </div>
+
+      <div id="pause-menu" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div class="pause-panel">
+          <div class="pause-header">
+            <span class="pause-badge">PAUSED</span>
+            <h2 id="pause-title">GTA: BIG DREAM SMALL DIH</h2>
+            <p class="pause-subtitle">Phase 1 Prototype — Free Roam District</p>
+          </div>
+
+          <div class="pause-controls-grid">
+            <div class="setting-item">
+              <label for="setting-sensitivity">
+                Mouse Sensitivity <span id="val-sensitivity">1.0x</span>
+              </label>
+              <input id="setting-sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1.0" />
+            </div>
+
+            <div class="setting-item">
+              <label for="setting-volume">
+                Master Audio Volume <span id="val-volume">70%</span>
+              </label>
+              <input id="setting-volume" type="range" min="0" max="100" step="5" value="70" />
+            </div>
+
+            <div class="setting-item setting-inline">
+              <label for="setting-invert-y">Invert Camera Y-Axis</label>
+              <input id="setting-invert-y" type="checkbox" />
+            </div>
+
+            <div class="setting-item setting-inline">
+              <label for="setting-quality">Graphics Quality</label>
+              <select id="setting-quality">
+                <option value="high">High (2048px Shadows)</option>
+                <option value="medium" selected>Medium (1024px Shadows)</option>
+                <option value="low">Low (Performance)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="pause-keybinds">
+            <div><kbd>W A S D</kbd> Move</div>
+            <div><kbd>Mouse</kbd> Rotate Camera</div>
+            <div><kbd>Shift</kbd> Sprint</div>
+            <div><kbd>Space</kbd> Jump</div>
+            <div><kbd>Esc</kbd> Resume / Pause</div>
+          </div>
+
+          <div class="pause-actions">
+            <button id="btn-resume" class="btn-primary" type="button">Resume Game</button>
+            <button id="btn-respawn" class="btn-secondary" type="button">Respawn at Plaza</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="error-screen" class="overlay-screen hidden">
+        <div class="error-card">
+          <h2>Startup Error</h2>
+          <p id="error-message">Unable to initialize 3D WebGL context.</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
