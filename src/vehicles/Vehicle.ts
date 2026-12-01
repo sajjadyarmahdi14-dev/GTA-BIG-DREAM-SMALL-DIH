@@ -14,7 +14,8 @@ export class Vehicle {
   public readonly id: string;
   public readonly kind: VehicleKind;
   public readonly spec: VehicleHandlingSpec;
-  public readonly isTraffic: boolean;
+  public isTraffic: boolean;
+  public readonly isPolice: boolean;
   public readonly mesh: BuiltVehicleMesh;
   public readonly body: RAPIER.RigidBody;
   public readonly collider: RAPIER.Collider;
@@ -40,6 +41,9 @@ export class Vehicle {
   public isReversing = false;
   public isDrifting = false;
   public occupied = false;
+  public sirenActive = false;
+  public passengerId: string | null = null;
+  public maxPassengers: number;
 
   private quatTmp = new THREE.Quaternion();
   private eulerTmp = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -54,13 +58,16 @@ export class Vehicle {
     this.kind = spawn.kind;
     this.spec = VEHICLE_SPECS[spawn.kind];
     this.isTraffic = Boolean(spawn.isTraffic);
+    this.isPolice = Boolean(spawn.isPolice);
+    this.sirenActive = this.isPolice;
+    this.maxPassengers = spawn.maxPassengers ?? 1;
 
     this.x = spawn.x;
     this.y = spawn.y;
     this.z = spawn.z;
     this.yaw = spawn.yaw;
 
-    this.mesh = builder.build(this.spec, spawn.color);
+    this.mesh = builder.build(this.spec, spawn.color, this.isPolice);
     scene.add(this.mesh.root);
 
     const created = physics.createVehicleBody(
@@ -96,6 +103,18 @@ export class Vehicle {
     const lightIntensity = this.isBraking || this.isReversing ? 1.85 : this.occupied ? 0.55 : 0.2;
     this.mesh.brakeLightMaterial.emissiveIntensity = lightIntensity;
 
+    // Flash police lightbar red/blue when siren active
+    if (this.mesh.policeRedMat && this.mesh.policeBlueMat) {
+      if (this.sirenActive) {
+        const flashRed = Math.floor(performance.now() * 0.009) % 2 === 0;
+        this.mesh.policeRedMat.emissiveIntensity = flashRed ? 2.4 : 0.2;
+        this.mesh.policeBlueMat.emissiveIntensity = flashRed ? 0.2 : 2.4;
+      } else {
+        this.mesh.policeRedMat.emissiveIntensity = 0.25;
+        this.mesh.policeBlueMat.emissiveIntensity = 0.25;
+      }
+    }
+
     // Sync kinematic Rapier body at chassis center
     this.eulerTmp.set(0, this.yaw, 0, 'YXZ');
     this.quatTmp.setFromEuler(this.eulerTmp);
@@ -110,6 +129,61 @@ export class Vehicle {
       z: this.quatTmp.z,
       w: this.quatTmp.w,
     });
+  }
+
+  public get speed(): number {
+    return Math.hypot(this.velX, this.velZ);
+  }
+
+  public isFullForPassenger(): boolean {
+    return this.maxPassengers <= 0 || this.passengerId !== null;
+  }
+
+  public boardPassenger(npcId: string): boolean {
+    if (this.isFullForPassenger() && this.passengerId !== npcId) return false;
+    this.passengerId = npcId;
+    return true;
+  }
+
+  public vacatePassenger(): void {
+    this.passengerId = null;
+  }
+
+  public getPassengerDoorTarget(): { x: number; y: number; z: number } {
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const forwardX = -Math.sin(this.yaw);
+    const forwardZ = -Math.cos(this.yaw);
+    const sideOffset = this.spec.halfWidth + 0.78;
+    return {
+      x: this.x + rightX * sideOffset + forwardX * 0.1,
+      y: this.y + 0.1,
+      z: this.z + rightZ * sideOffset + forwardZ * 0.1,
+    };
+  }
+
+  public getPassengerSeatWorldPose(): { x: number; y: number; z: number } {
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const forwardX = -Math.sin(this.yaw);
+    const forwardZ = -Math.cos(this.yaw);
+    const clearance = this.spec.wheelRadius * 0.62;
+    const localX = 0.36;
+    const localForward =
+      this.kind === 'pickup' ? 0.42 : this.kind === 'suv' ? 0.18 : this.kind === 'sports' ? -0.04 : -0.02;
+    const seatBaseOffset =
+      this.kind === 'sports' ? -0.24 : this.kind === 'suv' ? 0.04 : this.kind === 'pickup' ? -0.06 : -0.2;
+    return {
+      x: this.x + rightX * localX + forwardX * localForward,
+      y: this.y + clearance + seatBaseOffset,
+      z: this.z + rightZ * localX + forwardZ * localForward,
+    };
+  }
+
+  public getPassengerExitCandidates(): Array<{ x: number; y: number; z: number }> {
+    const base = this.getExitCandidates();
+    // Prioritize right passenger side first when a passenger disembarks
+    return [base[1], base[0], base[2], base[3], base[4]];
   }
 
   public getCameraTarget(out: THREE.Vector3): THREE.Vector3 {

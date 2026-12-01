@@ -46,6 +46,8 @@ export class PlayerController {
   private health = 100;
   private money = 0;
   private inVehicle = false;
+  private punchCooldown = 0;
+  private healthRegenDelay = 0;
   private currentSurface: SurfaceType = 'PLAZA';
   private spawnPoint: { x: number; y: number; z: number; yaw: number };
 
@@ -121,10 +123,42 @@ export class PlayerController {
     this.vel.set(0, 0, 0);
     this.facingYaw = this.spawnPoint.yaw;
     this.grounded = true;
+    this.health = 100;
     this.stamina = 100;
     this.sprintExhausted = false;
+    this.punchCooldown = 0;
+    this.healthRegenDelay = 0;
     this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
     this.syncVisualPosition();
+  }
+
+  public getForwardVector(): { x: number; z: number } {
+    return {
+      x: -Math.sin(this.facingYaw),
+      z: -Math.cos(this.facingYaw),
+    };
+  }
+
+  public tryStartPunch(): boolean {
+    if (this.inVehicle || this.punchCooldown > 0) return false;
+    this.punchCooldown = 0.42;
+    this.character.triggerPunch();
+    this.audio.playPunchSwing();
+    return true;
+  }
+
+  public takeDamage(amount: number): boolean {
+    this.health = Math.max(0, this.health - amount);
+    this.healthRegenDelay = 4.5;
+    if (this.health <= 0) {
+      this.respawn();
+      return true;
+    }
+    return false;
+  }
+
+  public addMoney(delta: number): void {
+    this.money = Math.max(0, this.money + Math.round(delta));
   }
 
   public getCameraTarget(out: THREE.Vector3): THREE.Vector3 {
@@ -137,6 +171,12 @@ export class PlayerController {
   }
 
   public update(dt: number, input: InputManager, cameraYaw: number): void {
+    this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    this.healthRegenDelay = Math.max(0, this.healthRegenDelay - dt);
+    if (this.healthRegenDelay <= 0 && this.health < 100) {
+      this.health = Math.min(100, this.health + 4.5 * dt);
+    }
+
     const axes = input.getAxes();
     const wantsJump = input.consumeJump();
 

@@ -91,12 +91,12 @@ export class ThirdPersonCamera {
       this.manualLookCooldown = Math.max(0, this.manualLookCooldown - dt);
     }
 
-    // Smooth target tracking prevents sudden snapping on enter/exit vehicle transitions
+    // Direct zero-delay camera target tracking (eliminates sluggish camera lag on movement)
     if (!this.hasInitializedTarget) {
       this.smoothTarget.copy(params.targetPos);
       this.hasInitializedTarget = true;
     } else {
-      const trackSpeed = params.mode === 'vehicle' ? 14 : 18;
+      const trackSpeed = params.mode === 'vehicle' ? 28 : 48;
       this.smoothTarget.lerp(params.targetPos, Math.min(1, dt * trackSpeed));
     }
 
@@ -166,7 +166,7 @@ export class ThirdPersonCamera {
       }
     }
 
-    const pullRate = clampedDist < this.currentDistance ? 24 : 7.5;
+    const pullRate = clampedDist < this.currentDistance ? 38 : 16;
     this.currentDistance = THREE.MathUtils.lerp(
       this.currentDistance,
       clampedDist,

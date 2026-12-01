@@ -18,6 +18,7 @@ export interface ShapeHitResult {
 export class PhysicsWorld {
   public readonly world: RAPIER.World;
   private surfaceByCollider = new Map<number, SurfaceType>();
+  private npcColliderHandles = new Set<number>();
 
   private constructor(world: RAPIER.World) {
     this.world = world;
@@ -73,6 +74,30 @@ export class PhysicsWorld {
     return { body, collider };
   }
 
+  public createNpcBody(
+    x: number,
+    y: number,
+    z: number,
+    capsuleHalfHeight: number,
+    capsuleRadius: number,
+  ): { body: RAPIER.RigidBody; collider: RAPIER.Collider } {
+    const created = this.createPlayerBody(x, y, z, capsuleHalfHeight, capsuleRadius);
+    this.npcColliderHandles.add(created.collider.handle);
+    return created;
+  }
+
+  public removeRigidBody(body: RAPIER.RigidBody, colliderHandle?: number): void {
+    if (colliderHandle !== undefined) {
+      this.npcColliderHandles.delete(colliderHandle);
+      this.surfaceByCollider.delete(colliderHandle);
+    }
+    this.world.removeRigidBody(body);
+  }
+
+  public isNpcCollider(handle: number): boolean {
+    return this.npcColliderHandles.has(handle);
+  }
+
   public createVehicleBody(
     x: number,
     y: number,
@@ -112,6 +137,7 @@ export class PhysicsWorld {
     maxDistance: number,
     excludeCollider?: RAPIER.Collider,
     excludeHandles?: Set<number>,
+    ignoreNpcs = true,
   ): RayHitResult | null {
     const ray = new RAPIER.Ray(origin, dir);
     const hit = this.world.castRay(
@@ -122,7 +148,11 @@ export class PhysicsWorld {
       undefined,
       excludeCollider,
       undefined,
-      excludeHandles ? (col) => !excludeHandles.has(col.handle) : undefined,
+      (col) => {
+        if (ignoreNpcs && this.npcColliderHandles.has(col.handle)) return false;
+        if (excludeHandles && excludeHandles.has(col.handle)) return false;
+        return true;
+      },
     );
     if (!hit) return null;
     const handle = hit.collider.handle;
@@ -158,7 +188,7 @@ export class PhysicsWorld {
       undefined,
       undefined,
       undefined,
-      (col) => !excludeHandles.has(col.handle),
+      (col) => !excludeHandles.has(col.handle) && !this.npcColliderHandles.has(col.handle),
     );
     if (!hit) return null;
     return {
@@ -187,13 +217,25 @@ export class PhysicsWorld {
       undefined,
       undefined,
       undefined,
-      excludeHandles ? (col) => !excludeHandles.has(col.handle) : undefined,
+      (col) => {
+        if (this.npcColliderHandles.has(col.handle)) return false;
+        if (excludeHandles && excludeHandles.has(col.handle)) return false;
+        return true;
+      },
     );
     return hit === null;
   }
 
   public getSurfaceForCollider(handle: number): SurfaceType {
     return this.surfaceByCollider.get(handle) ?? 'SIDEWALK';
+  }
+
+  public getBodyCount(): number {
+    return this.world.bodies.len();
+  }
+
+  public getColliderCount(): number {
+    return this.world.colliders.len();
   }
 
   public step(dt: number): void {

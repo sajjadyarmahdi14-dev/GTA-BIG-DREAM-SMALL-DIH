@@ -2,12 +2,22 @@ import type { GameSettings, QualityTier, TouchControlsMode } from './Types.ts';
 
 const STORAGE_KEY = 'gta_bdsd_settings_v1';
 
+function detectDefaultQuality(): QualityTier {
+  if (typeof window === 'undefined') return 'medium';
+  const isTouch =
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia?.('(pointer: coarse)').matches;
+  return isTouch ? 'low' : 'medium';
+}
+
 const DEFAULT_SETTINGS: GameSettings = {
   mouseSensitivity: 1.0,
   masterVolume: 0.7,
   invertY: false,
-  quality: 'medium',
+  quality: detectDefaultQuality(),
   touchControls: 'auto',
+  showPerfHud: false,
 };
 
 function clamp(val: number, min: number, max: number): number {
@@ -54,6 +64,10 @@ export class SettingsManager {
         touchControls: isValidTouchMode(parsed.touchControls)
           ? parsed.touchControls
           : DEFAULT_SETTINGS.touchControls,
+        showPerfHud:
+          typeof parsed.showPerfHud === 'boolean'
+            ? parsed.showPerfHud
+            : DEFAULT_SETTINGS.showPerfHud,
       };
     } catch {
       return { ...DEFAULT_SETTINGS };

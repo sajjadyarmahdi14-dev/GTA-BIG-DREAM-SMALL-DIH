@@ -1,4 +1,5 @@
 import type { PlayerTelemetry, WorldBlueprint } from '../core/Types.ts';
+import type { NPCMiniMapMarker } from '../npcs/NPCManager.ts';
 import type { DrivingTelemetry } from '../vehicles/VehicleTypes.ts';
 import { MiniMap, type MiniMapVehicleMarker } from './MiniMap.ts';
 
@@ -28,6 +29,14 @@ export class HUD {
 
   private interactionPrompt: HTMLButtonElement;
   private promptVehicleName: HTMLElement;
+  private talkPrompt: HTMLButtonElement;
+  private promptTalkName: HTMLElement;
+  private wantedRow: HTMLElement;
+  private wantedStars: HTMLElement;
+  private wantedStateEl: HTMLElement;
+  private barkToast: HTMLElement;
+  private barkSpeaker: HTMLElement;
+  private barkText: HTMLElement;
 
   private miniMap: MiniMap;
 
@@ -38,7 +47,11 @@ export class HUD {
   private lastDrivingMode = false;
   private pointerLocked = false;
 
-  constructor(blueprint: WorldBlueprint, onPromptClick?: () => void) {
+  constructor(
+    blueprint: WorldBlueprint,
+    onPromptClick?: () => void,
+    onTalkPromptClick?: () => void,
+  ) {
     this.hudRoot = this.requireEl('hud');
     this.moneyEl = this.requireEl('hud-money');
     this.healthFill = this.requireEl('hud-health-fill');
@@ -66,6 +79,19 @@ export class HUD {
       this.interactionPrompt.addEventListener('click', onPromptClick);
     }
 
+    this.talkPrompt = this.requireEl('talk-prompt') as HTMLButtonElement;
+    this.promptTalkName = this.requireEl('prompt-talk-name');
+    if (onTalkPromptClick) {
+      this.talkPrompt.addEventListener('click', onTalkPromptClick);
+    }
+
+    this.wantedRow = this.requireEl('hud-wanted-row');
+    this.wantedStars = this.requireEl('hud-wanted-stars');
+    this.wantedStateEl = this.requireEl('hud-wanted-state');
+    this.barkToast = this.requireEl('bark-toast');
+    this.barkSpeaker = this.requireEl('bark-speaker');
+    this.barkText = this.requireEl('bark-text');
+
     const mapCanvas = this.requireEl('minimap-canvas') as HTMLCanvasElement;
     this.miniMap = new MiniMap(mapCanvas, blueprint);
   }
@@ -87,6 +113,10 @@ export class HUD {
     this.refreshControlsBanner();
   }
 
+  public setDialogueOpen(open: boolean): void {
+    this.controlsBanner.classList.toggle('hidden', open);
+  }
+
   private refreshControlsBanner(): void {
     if (this.lastDrivingMode) {
       this.controlsBanner.innerHTML =
@@ -104,7 +134,9 @@ export class HUD {
         `<span>${lookHint}</span><span class="sep">•</span>` +
         `<span><b>WASD</b> Move</span><span class="sep">•</span>` +
         `<span><b>Shift</b> Sprint</span><span class="sep">•</span>` +
-        `<span><b>Space</b> Jump</span><span class="sep">•</span>` +
+        `<span><b>E</b> Talk</span><span class="sep">•</span>` +
+        `<span><b>Q/Click</b> Punch</span><span class="sep">•</span>` +
+        `<span><b>G</b> Companion</span><span class="sep">•</span>` +
         `<span><b>F</b> Enter Car</span><span class="sep">•</span>` +
         `<span><b>Esc</b> Pause</span>`;
     }
@@ -119,12 +151,44 @@ export class HUD {
     }
   }
 
+  public setTalkPrompt(npcName: string | null): void {
+    if (npcName && !this.lastDrivingMode) {
+      this.promptTalkName.textContent = npcName;
+      this.talkPrompt.classList.remove('hidden');
+    } else {
+      this.talkPrompt.classList.add('hidden');
+    }
+  }
+
+  public setWantedState(level: number, evading: boolean): void {
+    if (level <= 0) {
+      this.wantedRow.classList.add('hidden');
+      this.wantedRow.classList.remove('is-evading');
+      return;
+    }
+    this.wantedRow.classList.remove('hidden');
+    this.wantedRow.classList.toggle('is-evading', evading);
+    this.wantedStars.textContent = '★'.repeat(level) + '☆'.repeat(5 - level);
+    this.wantedStateEl.textContent = evading ? 'EVADING' : 'WANTED';
+  }
+
+  public setBarkBanner(bark: { speaker: string; text: string } | null): void {
+    if (!bark) {
+      this.barkToast.classList.add('hidden');
+      return;
+    }
+    this.barkSpeaker.textContent = bark.speaker;
+    this.barkText.textContent = bark.text;
+    this.barkToast.classList.remove('hidden');
+  }
+
   public update(
     telemetry: PlayerTelemetry,
     driving: DrivingTelemetry | null,
     cameraYaw: number,
     fps: number,
     vehicles: readonly MiniMapVehicleMarker[] = [],
+    npcs: readonly NPCMiniMapMarker[] = [],
   ): void {
     const isDriving = driving !== null;
     if (isDriving !== this.lastDrivingMode) {
@@ -133,6 +197,7 @@ export class HUD {
       this.staminaRow.classList.toggle('hidden', isDriving);
       if (isDriving) {
         this.interactionPrompt.classList.add('hidden');
+        this.talkPrompt.classList.add('hidden');
       }
       this.refreshControlsBanner();
     }
@@ -201,6 +266,6 @@ export class HUD {
       }
     }
 
-    this.miniMap.render(telemetry.x, telemetry.z, telemetry.yaw, cameraYaw, vehicles);
+    this.miniMap.render(telemetry.x, telemetry.z, telemetry.yaw, cameraYaw, vehicles, npcs);
   }
 }

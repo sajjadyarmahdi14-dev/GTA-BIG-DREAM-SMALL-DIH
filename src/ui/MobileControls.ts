@@ -9,6 +9,8 @@ export class MobileControls {
   private joyBase: HTMLElement;
   private joyKnob: HTMLElement;
   private btnEnterCar: HTMLButtonElement;
+  private btnTalk: HTMLButtonElement;
+  private btnHit: HTMLButtonElement;
   private btnSprint: HTMLButtonElement;
   private btnJump: HTMLButtonElement;
   private btnSteerLeft: HTMLButtonElement;
@@ -19,11 +21,15 @@ export class MobileControls {
   private btnBoost: HTMLButtonElement;
   private btnExitCar: HTMLButtonElement;
   private btnPause: HTMLButtonElement;
+  private rotateOverlay: HTMLElement;
+  private btnPortraitFallback: HTMLButtonElement;
 
   private input: InputManager;
   private mode: TouchControlsMode = 'auto';
   private active = false;
   private driving = false;
+  private portraitOverrideAccepted = false;
+  private isPortrait = false;
 
   private joyPointerId: number | null = null;
   private lookPointerId: number | null = null;
@@ -48,6 +54,8 @@ export class MobileControls {
     this.joyKnob = this.requireEl('touch-joystick-knob');
 
     this.btnEnterCar = this.requireEl('btn-touch-enter') as HTMLButtonElement;
+    this.btnTalk = this.requireEl('btn-touch-talk') as HTMLButtonElement;
+    this.btnHit = this.requireEl('btn-touch-hit') as HTMLButtonElement;
     this.btnSprint = this.requireEl('btn-touch-sprint') as HTMLButtonElement;
     this.btnJump = this.requireEl('btn-touch-jump') as HTMLButtonElement;
     this.btnSteerLeft = this.requireEl('btn-touch-left') as HTMLButtonElement;
@@ -58,6 +66,8 @@ export class MobileControls {
     this.btnBoost = this.requireEl('btn-touch-boost') as HTMLButtonElement;
     this.btnExitCar = this.requireEl('btn-touch-exit') as HTMLButtonElement;
     this.btnPause = this.requireEl('btn-touch-pause') as HTMLButtonElement;
+    this.rotateOverlay = this.requireEl('rotate-device-overlay');
+    this.btnPortraitFallback = this.requireEl('btn-portrait-fallback') as HTMLButtonElement;
 
     this.bindEvents();
     this.refreshVisibility();
@@ -113,6 +123,13 @@ export class MobileControls {
     this.btnEnterCar.classList.toggle('hidden', !canEnter || this.driving);
   }
 
+  public setCanTalk(canTalk: boolean, speakerName?: string): void {
+    this.btnTalk.classList.toggle('hidden', !canTalk || this.driving);
+    if (speakerName) {
+      this.btnTalk.textContent = `TALK: ${speakerName.toUpperCase()}`;
+    }
+  }
+
   private refreshVisibility(): void {
     const shouldShow =
       this.mode === 'on' || (this.mode === 'auto' && MobileControls.isTouchCapable());
@@ -122,12 +139,55 @@ export class MobileControls {
     if (!shouldShow) {
       this.resetTouchButtons();
     }
+    this.updateOrientation();
+  }
+
+  public getIsPortrait(): boolean {
+    return this.isPortrait;
+  }
+
+  public isRotatePromptVisible(): boolean {
+    return !this.rotateOverlay.classList.contains('hidden');
+  }
+
+  public updateOrientation(): void {
+    const portrait = window.innerHeight > window.innerWidth;
+    this.isPortrait = portrait;
+    document.body.classList.toggle('touch-landscape', this.active && !portrait);
+    document.body.classList.toggle('touch-portrait', this.active && portrait);
+    if (!portrait) {
+      this.portraitOverrideAccepted = false;
+    }
+    const showRotate = this.active && portrait && !this.portraitOverrideAccepted;
+    this.rotateOverlay.classList.toggle('hidden', !showRotate);
+  }
+
+  public tryLockLandscape(): void {
+    if (!this.active) return;
+    try {
+      const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+      if (ori && typeof ori.lock === 'function') {
+        void ori.lock('landscape').catch(() => {
+          // Many mobile browsers restrict orientation.lock outside fullscreen; rotate prompt handles fallback
+        });
+      }
+    } catch {
+      // Orientation lock unsupported
+    }
   }
 
   private bindEvents(): void {
+    // Portrait fallback accept button
+    this.btnPortraitFallback.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.portraitOverrideAccepted = true;
+      this.updateOrientation();
+    });
+
     // Virtual Joystick for Walking
     this.joyBase.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.input.notifyUserGesture();
       if (this.joyPointerId !== null) return;
       this.joyPointerId = e.pointerId;
@@ -149,7 +209,7 @@ export class MobileControls {
     this.joyBase.addEventListener('pointerup', releaseJoy);
     this.joyBase.addEventListener('pointercancel', releaseJoy);
 
-    // Camera Touch Orbit on free screen area
+    // Camera Touch Orbit on free screen area (immediate 1:1 angular response)
     this.lookZone.addEventListener('pointerdown', (e) => {
       this.input.notifyUserGesture();
       if (this.lookPointerId !== null) return;
@@ -161,11 +221,11 @@ export class MobileControls {
 
     this.lookZone.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.lookPointerId) return;
-      const dx = e.clientX - this.lookLastX;
-      const dy = e.clientY - this.lookLastY;
+      const dx = Math.max(-120, Math.min(120, e.clientX - this.lookLastX));
+      const dy = Math.max(-120, Math.min(120, e.clientY - this.lookLastY));
       this.lookLastX = e.clientX;
       this.lookLastY = e.clientY;
-      this.input.addTouchLook(dx * 1.35, dy * 1.35);
+      this.input.addTouchLook(dx * 2.4, dy * 2.1);
     });
 
     const releaseLook = (e: PointerEvent) => {
@@ -178,24 +238,42 @@ export class MobileControls {
     // Action tap buttons
     this.btnJump.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.input.notifyUserGesture();
       this.input.queueJump();
     });
 
     this.btnEnterCar.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.input.notifyUserGesture();
       this.input.queueInteract();
     });
 
+    this.btnTalk.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueTalk();
+    });
+
+    this.btnHit.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueAttack();
+    });
+
     this.btnExitCar.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.input.notifyUserGesture();
       this.input.queueInteract();
     });
 
     this.btnPause.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.input.notifyUserGesture();
       this.input.triggerPause();
     });

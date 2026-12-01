@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MovementState } from '../core/Types.ts';
+import { batchOpaquePivotToVertexColors } from '../world/GeometryBatcher.ts';
 
 export class PlayerCharacter {
   public readonly root = new THREE.Group();
@@ -18,6 +19,7 @@ export class PlayerCharacter {
 
   private walkPhase = 0;
   private landSquash = 0;
+  private punchTimer = 0;
   private materials: THREE.Material[] = [];
   private geometries: THREE.BufferGeometry[] = [];
 
@@ -109,6 +111,16 @@ export class PlayerCharacter {
     // Legs
     this.buildLeg(this.leftLegPivot, this.leftShinPivot, -0.11, denimMat, shoeMat, soleMat);
     this.buildLeg(this.rightLegPivot, this.rightShinPivot, 0.11, denimMat, shoeMat, soleMat);
+
+    const vtxMat = this.mat(0xffffff, 0.78, 0.08);
+    vtxMat.vertexColors = true;
+    const geos = this.geometries;
+    batchOpaquePivotToVertexColors(this.torsoPivot, vtxMat, { castShadow: true, outMergedGeometries: geos });
+    batchOpaquePivotToVertexColors(this.headPivot, vtxMat, { castShadow: true, outMergedGeometries: geos });
+    batchOpaquePivotToVertexColors(this.leftForearmPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
+    batchOpaquePivotToVertexColors(this.rightForearmPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
+    batchOpaquePivotToVertexColors(this.leftShinPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
+    batchOpaquePivotToVertexColors(this.rightShinPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
   }
 
   private buildArm(
@@ -179,6 +191,10 @@ export class PlayerCharacter {
     this.landSquash = Math.min(0.22, Math.max(0.06, strength));
   }
 
+  public triggerPunch(): void {
+    this.punchTimer = 0.28;
+  }
+
   /**
    * Updates procedural limb animation and returns true on footstep strike frames.
    */
@@ -192,6 +208,20 @@ export class PlayerCharacter {
     let stepped = false;
 
     this.landSquash = Math.max(0, this.landSquash - dt * 1.4);
+    this.punchTimer = Math.max(0, this.punchTimer - dt);
+
+    if (this.punchTimer > 0) {
+      const s = Math.sin((1 - this.punchTimer / 0.28) * Math.PI);
+      this.hips.position.y = 0.88;
+      this.torsoPivot.rotation.set(0.14 * s, -0.48 * s, 0);
+      this.rightArmPivot.rotation.set(-1.74 * s, 0, -0.1);
+      this.rightForearmPivot.rotation.set(0.18, 0, 0);
+      this.leftArmPivot.rotation.set(-0.55, 0, 0.14);
+      this.leftForearmPivot.rotation.set(0.95, 0, 0);
+      this.leftLegPivot.rotation.set(0.2, 0, 0);
+      this.rightLegPivot.rotation.set(-0.22, 0, 0);
+      return false;
+    }
 
     if (state === 'AIR') {
       // Airborne pose

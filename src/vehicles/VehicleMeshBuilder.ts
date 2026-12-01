@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  batchGroupMeshes,
+  batchOpaquePivotToVertexColors,
+  createColoredNonIndexedGeo,
+} from '../world/GeometryBatcher.ts';
 import type { VehicleHandlingSpec } from './VehicleTypes.ts';
 
 export interface BuiltVehicleMesh {
@@ -7,16 +13,20 @@ export interface BuiltVehicleMesh {
   frontSteerPivots: [THREE.Group, THREE.Group];
   wheelSpinGroups: THREE.Group[];
   brakeLightMaterial: THREE.MeshStandardMaterial;
+  policeRedMat?: THREE.MeshStandardMaterial;
+  policeBlueMat?: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
 export class VehicleMeshBuilder {
   private sharedMaterials: THREE.Material[] = [];
   private sharedGeometries: THREE.BufferGeometry[] = [];
+  private boxCache = new Map<string, THREE.BoxGeometry>();
+  private wheelGeoCache = new Map<string, THREE.BufferGeometry>();
   private paintMaterials = new Map<number, THREE.MeshStandardMaterial>();
 
-  private tireMat: THREE.MeshStandardMaterial;
-  private rimMat: THREE.MeshStandardMaterial;
+  private wheelMat: THREE.MeshStandardMaterial;
+  private bodyVertexMat: THREE.MeshStandardMaterial;
   private glassMat: THREE.MeshStandardMaterial;
   private darkTrimMat: THREE.MeshStandardMaterial;
   private chromeMat: THREE.MeshStandardMaterial;
@@ -25,17 +35,28 @@ export class VehicleMeshBuilder {
   private bedMat: THREE.MeshStandardMaterial;
 
   constructor() {
-    this.tireMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: 0.88 }),
+    this.wheelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.65,
+        metalness: 0.25,
+      }),
     );
-    this.rimMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xc2c8d1, roughness: 0.35, metalness: 0.72 }),
+    this.bodyVertexMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.42,
+        metalness: 0.28,
+      }),
     );
     this.glassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1e2c38,
-        roughness: 0.16,
-        metalness: 0.55,
+        color: 0x203546,
+        roughness: 0.14,
+        metalness: 0.45,
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
       }),
     );
     this.darkTrimMat = this.trackMat(
@@ -85,6 +106,43 @@ export class VehicleMeshBuilder {
     return mat;
   }
 
+  private getBoxGeo(w: number, h: number, d: number): THREE.BoxGeometry {
+    const key = `${w.toFixed(3)}_${h.toFixed(3)}_${d.toFixed(3)}`;
+    let g = this.boxCache.get(key);
+    if (!g) {
+      g = this.trackGeo(new THREE.BoxGeometry(w, h, d));
+      this.boxCache.set(key, g);
+    }
+    return g;
+  }
+
+  private getSharedWheelGeo(radius: number, width: number): THREE.BufferGeometry {
+    const key = `${radius.toFixed(3)}_${width.toFixed(3)}`;
+    let cached = this.wheelGeoCache.get(key);
+    if (cached) return cached;
+
+    const tireRaw = new THREE.CylinderGeometry(radius, radius, width, 14);
+    const rimRaw = new THREE.CylinderGeometry(radius * 0.58, radius * 0.58, width + 0.02, 10);
+    const spokeRaw = new THREE.BoxGeometry(width + 0.03, radius * 0.92, radius * 0.16);
+
+    const tireG = createColoredNonIndexedGeo(tireRaw, 0x1b1d22, undefined, Math.PI / 2);
+    const rimG = createColoredNonIndexedGeo(rimRaw, 0xc2c8d1, undefined, Math.PI / 2);
+    const spokeG = createColoredNonIndexedGeo(spokeRaw, 0x25282e);
+
+    tireRaw.dispose();
+    rimRaw.dispose();
+    spokeRaw.dispose();
+
+    const merged = mergeGeometries([tireG, rimG, spokeG], false);
+    tireG.dispose();
+    rimG.dispose();
+    spokeG.dispose();
+
+    cached = this.trackGeo(merged ?? new THREE.CylinderGeometry(radius, radius, width, 12));
+    this.wheelGeoCache.set(key, cached);
+    return cached;
+  }
+
   private addBox(
     parent: THREE.Object3D,
     w: number,
@@ -97,7 +155,7 @@ export class VehicleMeshBuilder {
     castShadow = true,
     rotX = 0,
   ): THREE.Mesh {
-    const mesh = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    const mesh = new THREE.Mesh(this.getBoxGeo(w, h, d), mat);
     mesh.position.set(x, y, z);
     if (rotX !== 0) mesh.rotation.x = rotX;
     mesh.castShadow = castShadow;
@@ -108,44 +166,60 @@ export class VehicleMeshBuilder {
 
   private createWheel(radius: number, width: number): THREE.Group {
     const spinGroup = new THREE.Group();
-
-    const tire = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(radius, radius, width, 16)),
-      this.tireMat,
-    );
-    tire.rotation.z = Math.PI / 2;
-    tire.castShadow = true;
-    spinGroup.add(tire);
-
-    const rim = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(radius * 0.58, radius * 0.58, width + 0.02, 12)),
-      this.rimMat,
-    );
-    rim.rotation.z = Math.PI / 2;
-    spinGroup.add(rim);
-
-    // Cross spokes so wheel rotation is visibly readable while driving
-    const spoke = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(width + 0.03, radius * 0.92, radius * 0.16)),
-      this.darkTrimMat,
-    );
-    spinGroup.add(spoke);
-
+    const wheelMesh = new THREE.Mesh(this.getSharedWheelGeo(radius, width), this.wheelMat);
+    wheelMesh.castShadow = true;
+    spinGroup.add(wheelMesh);
     return spinGroup;
   }
 
-  public build(spec: VehicleHandlingSpec, color: number): BuiltVehicleMesh {
+  private addOpenCabin(
+    bodyGroup: THREE.Group,
+    w: number,
+    roofZ: number,
+    cabinLen: number,
+    baseY: number,
+    cabinH: number,
+    paintMat: THREE.Material,
+  ): void {
+    const roofY = baseY + cabinH;
+    const pillarW = 0.09;
+    const xEdge = w / 2 - 0.16;
+    const zFront = roofZ - cabinLen * 0.44;
+    const zRear = roofZ + cabinLen * 0.44;
+
+    // Corner + B-pillars so the cabin looks structural while remaining transparent
+    for (const sx of [-xEdge, xEdge]) {
+      this.addBox(bodyGroup, pillarW, cabinH, pillarW, sx, baseY + cabinH * 0.5, zFront, paintMat);
+      this.addBox(bodyGroup, pillarW, cabinH, pillarW * 1.15, sx, baseY + cabinH * 0.5, roofZ + 0.08, this.darkTrimMat);
+      this.addBox(bodyGroup, pillarW, cabinH, pillarW, sx, baseY + cabinH * 0.5, zRear, paintMat);
+    }
+
+    // Roof cap
+    this.addBox(bodyGroup, w - 0.24, 0.08, cabinLen, 0, roofY, roofZ, paintMat);
+
+    // Subtle interior seat headrests/backs so cabin reads clearly through glass
+    this.addBox(bodyGroup, 0.36, 0.44, 0.09, -0.38, baseY + 0.16, roofZ + 0.18, this.darkTrimMat, false);
+    this.addBox(bodyGroup, 0.36, 0.44, 0.09, 0.38, baseY + 0.16, roofZ + 0.18, this.darkTrimMat, false);
+
+    // Semi-transparent side/rear/front glass shell
+    this.addBox(bodyGroup, w - 0.28, cabinH * 0.86, cabinLen - 0.18, 0, baseY + cabinH * 0.48, roofZ, this.glassMat, false);
+  }
+
+  public build(spec: VehicleHandlingSpec, color: number, isPolice = false): BuiltVehicleMesh {
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
     root.add(bodyGroup);
 
-    const paintMat = this.getPaintMaterial(color);
+    const paintMat = this.getPaintMaterial(isPolice ? 0x161b24 : color);
+    const doorWhiteMat = isPolice ? this.getPaintMaterial(0xf1f3f6) : paintMat;
     const brakeLightMaterial = new THREE.MeshStandardMaterial({
       color: 0xb82222,
       emissive: 0x771010,
       emissiveIntensity: 0.45,
       roughness: 0.25,
     });
+    let policeRedMat: THREE.MeshStandardMaterial | undefined;
+    let policeBlueMat: THREE.MeshStandardMaterial | undefined;
 
     const w = spec.halfWidth * 2;
     const l = spec.halfLength * 2;
@@ -155,21 +229,43 @@ export class VehicleMeshBuilder {
     if (spec.kind === 'sedan') {
       // Lower body chassis + sculpted hood & trunk
       this.addBox(bodyGroup, w - 0.06, 0.56, l - 0.14, 0, clearance + 0.28, 0, paintMat);
+      if (isPolice) {
+        // White police doors & roof
+        this.addBox(bodyGroup, w - 0.02, 0.48, 1.85, 0, clearance + 0.32, 0.08, doorWhiteMat);
+      }
       this.addBox(bodyGroup, w - 0.2, 0.16, 1.35, 0, clearance + 0.6, -1.25, paintMat);
       this.addBox(bodyGroup, w - 0.22, 0.12, 1.05, 0, clearance + 0.58, 1.45, paintMat);
-      // Cabin & greenhouse glass
-      this.addBox(bodyGroup, w - 0.26, 0.48, 2.05, 0, clearance + 0.78, 0.1, paintMat);
-      this.addBox(bodyGroup, w - 0.22, 0.34, 1.5, 0, clearance + 0.79, 0.08, this.glassMat, false);
-      // Sloped windshield & rear glass accents
+      // Open-interior cabin & greenhouse glass
+      this.addOpenCabin(bodyGroup, w, 0.1, 1.82, clearance + 0.56, 0.46, isPolice ? doorWhiteMat : paintMat);
       this.addBox(bodyGroup, w - 0.3, 0.38, 0.55, 0, clearance + 0.72, -0.78, this.glassMat, false, -0.45);
       this.addBox(bodyGroup, w - 0.3, 0.35, 0.5, 0, clearance + 0.72, 0.98, this.glassMat, false, 0.42);
       // Side mirrors
       this.addBox(bodyGroup, 0.16, 0.11, 0.18, -w / 2 - 0.04, clearance + 0.64, -0.68, this.darkTrimMat, false);
       this.addBox(bodyGroup, 0.16, 0.11, 0.18, w / 2 + 0.04, clearance + 0.64, -0.68, this.darkTrimMat, false);
       // Bumpers & grille
-      this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, -l / 2 + 0.04, this.chromeMat);
+      this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, -l / 2 + 0.04, isPolice ? this.darkTrimMat : this.chromeMat);
       this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, l / 2 - 0.04, this.chromeMat);
       this.addBox(bodyGroup, w * 0.46, 0.22, 0.08, 0, clearance + 0.36, -l / 2 + 0.04, this.darkTrimMat, false);
+      if (isPolice) {
+        // Front pushbar & roof red/blue lightbar
+        this.addBox(bodyGroup, w * 0.54, 0.34, 0.14, 0, clearance + 0.36, -l / 2 - 0.04, this.darkTrimMat);
+        policeRedMat = new THREE.MeshStandardMaterial({
+          color: 0xff2c2c,
+          emissive: 0xff1e1e,
+          emissiveIntensity: 0.9,
+          roughness: 0.2,
+        });
+        policeBlueMat = new THREE.MeshStandardMaterial({
+          color: 0x2c8cff,
+          emissive: 0x2080ff,
+          emissiveIntensity: 0.9,
+          roughness: 0.2,
+        });
+        const barY = clearance + 1.1;
+        this.addBox(bodyGroup, 0.26, 0.09, 0.22, 0, barY, 0.04, this.chromeMat, false);
+        this.addBox(bodyGroup, 0.38, 0.11, 0.24, -0.32, barY, 0.04, policeRedMat, false);
+        this.addBox(bodyGroup, 0.38, 0.11, 0.24, 0.32, barY, 0.04, policeBlueMat, false);
+      }
     } else if (spec.kind === 'sports') {
       // Low aerodynamic chassis
       this.addBox(bodyGroup, w - 0.04, 0.45, l - 0.1, 0, clearance + 0.23, 0, paintMat);
@@ -178,9 +274,8 @@ export class VehicleMeshBuilder {
       this.addBox(bodyGroup, w - 0.14, 0.14, 0.28, 0, clearance + 0.1, l / 2 - 0.08, this.darkTrimMat);
       // Racing hood scoop / vent
       this.addBox(bodyGroup, 0.64, 0.08, 0.95, 0, clearance + 0.47, -1.15, this.darkTrimMat, false);
-      // Swept fastback cabin
-      this.addBox(bodyGroup, w - 0.32, 0.42, 1.82, 0, clearance + 0.64, 0.12, paintMat);
-      this.addBox(bodyGroup, w - 0.28, 0.3, 1.25, 0, clearance + 0.64, 0.06, this.glassMat, false);
+      // Swept fastback open-interior cabin
+      this.addOpenCabin(bodyGroup, w - 0.06, 0.12, 1.62, clearance + 0.45, 0.4, paintMat);
       this.addBox(bodyGroup, w - 0.34, 0.36, 0.58, 0, clearance + 0.58, -0.68, this.glassMat, false, -0.58);
       // Rear spoiler wing
       this.addBox(bodyGroup, 0.1, 0.22, 0.18, -0.62, clearance + 0.54, l / 2 - 0.28, this.darkTrimMat);
@@ -193,9 +288,8 @@ export class VehicleMeshBuilder {
       // High-clearance SUV chassis + rugged trim skirt
       this.addBox(bodyGroup, w - 0.06, 0.64, l - 0.12, 0, clearance + 0.33, 0, paintMat);
       this.addBox(bodyGroup, w + 0.02, 0.16, l - 0.06, 0, clearance + 0.12, 0, this.darkTrimMat);
-      // Long 4-door boxy cabin
-      this.addBox(bodyGroup, w - 0.2, 0.62, 2.9, 0, clearance + 0.94, 0.42, paintMat);
-      this.addBox(bodyGroup, w - 0.16, 0.42, 2.4, 0, clearance + 0.95, 0.42, this.glassMat, false);
+      // Long 4-door boxy open cabin
+      this.addOpenCabin(bodyGroup, w + 0.04, 0.42, 2.75, clearance + 0.64, 0.58, paintMat);
       this.addBox(bodyGroup, w - 0.26, 0.44, 0.42, 0, clearance + 0.88, -0.96, this.glassMat, false, -0.35);
       // Roof rack rails
       this.addBox(bodyGroup, 0.08, 0.08, 2.3, -0.68, clearance + 1.29, 0.45, this.darkTrimMat, false);
@@ -206,7 +300,7 @@ export class VehicleMeshBuilder {
       this.addBox(bodyGroup, w * 0.58, 0.28, 0.16, 0, clearance + 0.34, -l / 2 - 0.02, this.chromeMat);
       const spare = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 14)),
-        this.tireMat,
+        this.darkTrimMat,
       );
       spare.rotation.x = Math.PI / 2;
       spare.position.set(0, clearance + 0.68, l / 2 + 0.08);
@@ -217,9 +311,8 @@ export class VehicleMeshBuilder {
       this.addBox(bodyGroup, w - 0.06, 0.56, l - 0.14, 0, clearance + 0.28, 0, paintMat);
       this.addBox(bodyGroup, w, 0.18, 0.24, 0, clearance + 0.12, -l / 2 + 0.04, this.chromeMat);
       this.addBox(bodyGroup, w, 0.18, 0.24, 0, clearance + 0.12, l / 2 - 0.04, this.chromeMat);
-      // 2-seat cab
-      this.addBox(bodyGroup, w - 0.22, 0.58, 1.68, 0, clearance + 0.85, -0.45, paintMat);
-      this.addBox(bodyGroup, w - 0.18, 0.38, 1.2, 0, clearance + 0.86, -0.45, this.glassMat, false);
+      // 2-seat open cab
+      this.addOpenCabin(bodyGroup, w, -0.45, 1.56, clearance + 0.56, 0.54, paintMat);
       this.addBox(bodyGroup, w - 0.26, 0.42, 0.42, 0, clearance + 0.79, -1.24, this.glassMat, false, -0.34);
       // Recessed cargo bed floor + side bed walls + tailgate
       this.addBox(bodyGroup, w - 0.38, 0.08, 1.95, 0, clearance + 0.56, 1.38, this.bedMat, false);
@@ -269,14 +362,30 @@ export class VehicleMeshBuilder {
     rrSpin.position.set(halfTrack, wr, rearAxleZ);
     root.add(rrSpin);
 
+    const localGeos: THREE.BufferGeometry[] = [];
+    batchOpaquePivotToVertexColors(bodyGroup, this.bodyVertexMat, {
+      castShadow: true,
+      outMergedGeometries: localGeos,
+    });
+    batchGroupMeshes(bodyGroup, {
+      dedupVisualMaterials: false,
+      freezeMatrices: true,
+      outMergedGeometries: localGeos,
+    });
+
     return {
       root,
       bodyGroup,
       frontSteerPivots: [flPivot, frPivot],
       wheelSpinGroups: [flSpin, frSpin, rlSpin, rrSpin],
       brakeLightMaterial,
+      policeRedMat,
+      policeBlueMat,
       dispose: () => {
+        for (const g of localGeos) g.dispose();
         brakeLightMaterial.dispose();
+        policeRedMat?.dispose();
+        policeBlueMat?.dispose();
       },
     };
   }

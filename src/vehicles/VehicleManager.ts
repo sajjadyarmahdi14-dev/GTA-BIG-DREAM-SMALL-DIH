@@ -69,6 +69,18 @@ export class VehicleManager {
     return vehicle;
   }
 
+  public removeVehicle(vehicle: Vehicle): void {
+    const idx = this.vehicles.indexOf(vehicle);
+    if (idx === -1) return;
+    if (this.activeVehicle === vehicle) {
+      this.activeVehicle = null;
+    }
+    this.vehicles.splice(idx, 1);
+    this.vehicleByCollider.delete(vehicle.collider.handle);
+    vehicle.dispose(this.scene);
+    this.physics.removeRigidBody(vehicle.body, vehicle.collider.handle);
+  }
+
   public getAllVehicles(): readonly Vehicle[] {
     return this.vehicles;
   }
@@ -194,7 +206,7 @@ export class VehicleManager {
    */
   public settleIdleVehicles(dt: number, playerColliderHandle: number): void {
     for (const v of this.vehicles) {
-      if (v === this.activeVehicle || v.isTraffic) continue;
+      if (v === this.activeVehicle || v.isTraffic || v.isPolice) continue;
       if (Math.hypot(v.velX, v.velZ) > 0.08) {
         const exclude = new Set<number>([v.collider.handle, playerColliderHandle]);
         stepVehiclePhysics(
@@ -205,6 +217,18 @@ export class VehicleManager {
           exclude,
         );
       }
+    }
+  }
+
+  public updateVisibility(px: number, pz: number): void {
+    for (const v of this.vehicles) {
+      if (v === this.activeVehicle) {
+        v.mesh.root.visible = true;
+        continue;
+      }
+      const dx = v.x - px;
+      const dz = v.z - pz;
+      v.mesh.root.visible = dx * dx + dz * dz < 145 * 145;
     }
   }
 

@@ -146,6 +146,14 @@ export class TrafficManager {
     }
   }
 
+  public releaseVehicleForTheft(vehicle: Vehicle): boolean {
+    const idx = this.agents.findIndex((a) => a.vehicle === vehicle);
+    if (idx === -1) return false;
+    this.agents.splice(idx, 1);
+    vehicle.isTraffic = false;
+    return true;
+  }
+
   public update(
     dt: number,
     playerPos: { x: number; z: number },

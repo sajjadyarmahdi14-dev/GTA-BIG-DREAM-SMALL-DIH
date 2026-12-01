@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { SurfaceType, WorldBlueprint } from '../core/Types.ts';
+import { batchGroupMeshes } from './GeometryBatcher.ts';
 import type { WorldTextures } from './TextureFactory.ts';
 import {
   BLOCK_CENTERS,
@@ -130,12 +131,23 @@ export class CityBuilder {
     this.buildBlocks();
     this.buildOuterCityLandmarks();
 
-    this.rootGroup.traverse((obj) => {
-      if (obj !== this.rootGroup) {
-        obj.updateMatrix();
-        obj.matrixAutoUpdate = false;
-      }
+    const cityVertexMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.78,
+        metalness: 0.12,
+      }),
+    );
+    const mergedGeometries: THREE.BufferGeometry[] = [];
+    batchGroupMeshes(this.rootGroup, {
+      dedupVisualMaterials: true,
+      freezeMatrices: true,
+      cellSize: 150,
+      mergeUntexturedOpaqueWithMat: cityVertexMat,
+      outMergedGeometries: mergedGeometries,
     });
+    for (const g of this.geometries) g.dispose();
+    this.geometries = mergedGeometries;
 
     this.scene.add(this.rootGroup);
     return this.blueprint;

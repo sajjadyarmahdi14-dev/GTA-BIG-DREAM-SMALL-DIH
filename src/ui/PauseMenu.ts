@@ -10,6 +10,7 @@ export class PauseMenu {
   private invertYInput: HTMLInputElement;
   private qualitySelect: HTMLSelectElement;
   private touchSelect: HTMLSelectElement;
+  private perfHudInput: HTMLInputElement;
   private resumeBtn: HTMLButtonElement;
   private respawnBtn: HTMLButtonElement;
 
@@ -32,6 +33,7 @@ export class PauseMenu {
     this.invertYInput = this.requireEl('setting-invert-y') as HTMLInputElement;
     this.qualitySelect = this.requireEl('setting-quality') as HTMLSelectElement;
     this.touchSelect = this.requireEl('setting-touch') as HTMLSelectElement;
+    this.perfHudInput = this.requireEl('setting-perf-hud') as HTMLInputElement;
     this.resumeBtn = this.requireEl('btn-resume') as HTMLButtonElement;
     this.respawnBtn = this.requireEl('btn-respawn') as HTMLButtonElement;
 
@@ -64,6 +66,11 @@ export class PauseMenu {
       this.settings.update({ touchControls: this.touchSelect.value as TouchControlsMode });
     });
 
+    this.perfHudInput.addEventListener('change', () => {
+      callbacks.onInteractionSound?.();
+      this.settings.update({ showPerfHud: this.perfHudInput.checked });
+    });
+
     this.resumeBtn.addEventListener('click', () => {
       callbacks.onInteractionSound?.();
       callbacks.onResume();
@@ -94,6 +101,7 @@ export class PauseMenu {
     this.invertYInput.checked = s.invertY;
     this.qualitySelect.value = s.quality;
     this.touchSelect.value = s.touchControls;
+    this.perfHudInput.checked = s.showPerfHud;
   }
 
   public setVisible(visible: boolean): void {

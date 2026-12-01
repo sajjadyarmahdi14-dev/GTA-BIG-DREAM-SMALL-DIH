@@ -1,0 +1,651 @@
+import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
+import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
+import { WORLD_HALF_EXTENT } from '../world/WorldMapData.ts';
+import type { BuiltNPCMesh } from './NPCAppearance.ts';
+import { createDefaultMemory } from './NPCDialogueData.ts';
+import type { CharacterMemory, NPCBehaviorState, NPCSpawnSpec } from './NPCTypes.ts';
+
+export const NPC_CAPSULE_RADIUS = 0.3;
+export const NPC_CAPSULE_HALF_HEIGHT = 0.56;
+export const NPC_BOTTOM_OFFSET = NPC_CAPSULE_RADIUS + NPC_CAPSULE_HALF_HEIGHT; // 0.86m
+
+const _rayOrigin = { x: 0, y: 0, z: 0 };
+const _rayDir = { x: 0, y: 0, z: 0 };
+
+function lerpAngle(current: number, target: number, factor: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, factor);
+}
+
+export class NPCEntity {
+  public readonly spec: NPCSpawnSpec;
+  public readonly mesh: BuiltNPCMesh;
+  public readonly body: RAPIER.RigidBody;
+  public readonly collider: RAPIER.Collider;
+  public readonly memory: CharacterMemory = createDefaultMemory();
+
+  public state: NPCBehaviorState = 'Idle';
+  public health: number;
+  public maxHealth: number;
+
+  public x: number;
+  public y: number; // capsule center
+  public z: number;
+  public yaw: number;
+  public vx = 0;
+  public vz = 0;
+  public vy = 0;
+
+  public targetX: number;
+  public targetZ: number;
+  public stateTimer = 1.2;
+  public walkPhase = Math.random() * Math.PI * 2;
+  public isCompanion = false;
+  public assignedVehicleId: string | null = null;
+  public targetHostileId: string | null = null; // 'player' or npc id
+
+  public barkText: string | null = null;
+  public barkTimer = 0;
+
+  public punchCooldown = 0;
+  public punchAnimTimer = 0;
+  public fleeFromX = 0;
+  public fleeFromZ = 0;
+  public recoverTimer = 0;
+
+  private stuckTimer = 0;
+  private lastCheckX: number;
+  private lastCheckZ: number;
+  private stuckStrafeDir = 1;
+  private idleSeed = Math.random() * 100;
+  private groundY: number;
+  private groundRayCooldown = Math.random() * 0.09;
+  public lodAccumDt = 0;
+
+  constructor(spec: NPCSpawnSpec, mesh: BuiltNPCMesh, physics: PhysicsWorld, scene: THREE.Scene) {
+    this.spec = spec;
+    this.mesh = mesh;
+    this.maxHealth = spec.maxHealth;
+    this.health = spec.maxHealth;
+
+    this.x = spec.x;
+    this.y = spec.y + NPC_BOTTOM_OFFSET;
+    this.z = spec.z;
+    this.yaw = spec.yaw;
+    this.groundY = spec.y;
+    this.targetX = spec.x;
+    this.targetZ = spec.z;
+    this.lastCheckX = spec.x;
+    this.lastCheckZ = spec.z;
+
+    const created = physics.createNpcBody(
+      this.x,
+      this.y,
+      this.z,
+      NPC_CAPSULE_HALF_HEIGHT,
+      NPC_CAPSULE_RADIUS,
+    );
+    this.body = created.body;
+    this.collider = created.collider;
+
+    this.mesh.root.scale.set(1, spec.appearance.heightScale, 1);
+    this.syncVisualPosition();
+    scene.add(this.mesh.root);
+  }
+
+  public get feetY(): number {
+    return this.y - NPC_BOTTOM_OFFSET;
+  }
+
+  public setBark(text: string, duration = 3.2): void {
+    this.barkText = text;
+    this.barkTimer = duration;
+  }
+
+  public isAlive(): boolean {
+    return this.state !== 'Incapacitated';
+  }
+
+  public canTalk(): boolean {
+    return (
+      this.isAlive() &&
+      this.state !== 'Fleeing' &&
+      this.state !== 'Combat' &&
+      this.state !== 'RidingVehicle' &&
+      this.state !== 'EnteringVehicle' &&
+      this.spec.role !== 'police'
+    );
+  }
+
+  public faceTowards(tx: number, tz: number, dt: number, speed = 10): void {
+    const dx = tx - this.x;
+    const dz = tz - this.z;
+    if (dx * dx + dz * dz < 0.001) return;
+    const targetYaw = Math.atan2(-dx, -dz);
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * speed);
+  }
+
+  public pickNewWanderTarget(): void {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 3.5 + Math.random() * this.spec.patrolRadius;
+    const bound = WORLD_HALF_EXTENT - 14;
+    this.targetX = THREE.MathUtils.clamp(this.spec.homeX + Math.cos(angle) * dist, -bound, bound);
+    this.targetZ = THREE.MathUtils.clamp(this.spec.homeZ + Math.sin(angle) * dist, -bound, bound);
+    this.stateTimer = 4.5 + Math.random() * 5.5;
+  }
+
+  public takeDamage(
+    amount: number,
+    attackerX: number,
+    attackerZ: number,
+    fromPlayer: boolean,
+    attackerId = 'player',
+  ): { knockedOut: boolean; foughtBack: boolean } {
+    if (this.state === 'Incapacitated') {
+      return { knockedOut: false, foughtBack: false };
+    }
+
+    this.health = Math.max(0, this.health - amount);
+    if (fromPlayer) {
+      this.memory.attackedByPlayer = true;
+      this.memory.witnessedTrouble = true;
+    }
+
+    // Small knockback impulse away from attacker
+    const kx = this.x - attackerX;
+    const kz = this.z - attackerZ;
+    const kLen = Math.hypot(kx, kz) || 1;
+    this.vx = (kx / kLen) * 4.5;
+    this.vz = (kz / kLen) * 4.5;
+
+    if (this.health <= 0) {
+      this.state = 'Incapacitated';
+      this.collider.setEnabled(false);
+      this.recoverTimer = this.spec.role === 'special' || this.isCompanion ? 10 : 16;
+      this.setBark(
+        this.spec.specialId === 'sajjad'
+          ? 'Bro... lucky shot... I wasn’t braced...'
+          : this.spec.specialId === 'amir'
+            ? 'Alright... damn, you got hands...'
+            : this.spec.specialId === 'mersad'
+              ? 'Okay ow—my hair is ruined...'
+              : 'Ugh... I’m down...',
+        3.0,
+      );
+      return { knockedOut: true, foughtBack: false };
+    }
+
+    // Companion shouldn't turn hostile on player over one accidental nudge unless dismissed & hit repeatedly
+    if (this.isCompanion && fromPlayer) {
+      this.setBark('Yo chill! Watch where you swing!', 2.4);
+      return { knockedOut: false, foughtBack: false };
+    }
+
+    const p = this.spec.personality;
+    const willFight =
+      this.spec.role === 'police' ||
+      this.spec.specialId === 'sajjad' ||
+      this.spec.specialId === 'amir' ||
+      p === 'bold' ||
+      p === 'gym' ||
+      p === 'street';
+
+    if (willFight) {
+      this.state = 'Combat';
+      this.targetHostileId = attackerId;
+      this.stateTimer = 14;
+      this.setBark(
+        this.spec.specialId === 'sajjad'
+          ? 'YOU JUST SWUNG ON 220 POUNDS OF DRY MUSCLE!'
+          : this.spec.specialId === 'amir'
+            ? 'Wrong move, cousin. Let’s go!'
+            : this.spec.role === 'police'
+              ? 'JCPD! Stop resisting!'
+              : 'Oh, you wanna throw hands?!',
+        2.8,
+      );
+      return { knockedOut: false, foughtBack: true };
+    }
+
+    this.triggerFlee(attackerX, attackerZ, 'Watch out!! Crazy out here!');
+    return { knockedOut: false, foughtBack: false };
+  }
+
+  public triggerFlee(threatX: number, threatZ: number, line?: string): void {
+    if (!this.isAlive() || this.state === 'RidingVehicle') return;
+    if (this.spec.role === 'police' || this.isCompanion) return;
+    this.fleeFromX = threatX;
+    this.fleeFromZ = threatZ;
+    this.state = 'Fleeing';
+    this.stateTimer = 5.5 + Math.random() * 2.5;
+    if (line && this.barkTimer <= 0) {
+      this.setBark(line, 2.4);
+    }
+  }
+
+  public enterVehicleSeat(seatX: number, seatY: number, seatZ: number, vehicleYaw: number, vehicleId: string): void {
+    this.assignedVehicleId = vehicleId;
+    this.state = 'RidingVehicle';
+    this.vx = 0;
+    this.vz = 0;
+    this.vy = 0;
+    this.collider.setEnabled(false);
+    this.syncVehicleSeat(seatX, seatY, seatZ, vehicleYaw);
+  }
+
+  public syncVehicleSeat(seatX: number, seatY: number, seatZ: number, vehicleYaw: number): void {
+    this.x = seatX;
+    this.groundY = seatY;
+    this.y = seatY + NPC_BOTTOM_OFFSET;
+    this.z = seatZ;
+    this.yaw = vehicleYaw;
+    this.mesh.root.visible = true;
+    this.mesh.root.scale.set(0.92, 0.84, 0.92);
+    this.mesh.root.position.set(seatX, seatY, seatZ);
+    this.mesh.root.rotation.set(0, vehicleYaw, 0);
+    this.body.setNextKinematicTranslation({ x: seatX, y: seatY + NPC_BOTTOM_OFFSET, z: seatZ });
+    this.applySeatedPose();
+  }
+
+  public exitVehicleSeat(exitX: number, exitY: number, exitZ: number, yaw: number): void {
+    this.assignedVehicleId = null;
+    this.x = exitX;
+    this.groundY = exitY;
+    this.y = exitY + NPC_BOTTOM_OFFSET;
+    this.z = exitZ;
+    this.yaw = yaw;
+    this.vx = 0;
+    this.vz = 0;
+    this.vy = 0;
+    this.mesh.root.scale.set(1, this.spec.appearance.heightScale, 1);
+    this.collider.setEnabled(true);
+    this.state = this.isCompanion ? 'Following' : 'Idle';
+    this.stateTimer = 1.0;
+    this.body.setNextKinematicTranslation({ x: this.x, y: this.y, z: this.z });
+    this.mesh.root.rotation.set(0, this.yaw, 0);
+    this.syncVisualPosition();
+  }
+
+  public stepMovement(
+    dt: number,
+    goalX: number,
+    goalZ: number,
+    desiredSpeed: number,
+    physics: PhysicsWorld,
+    allNpcs: readonly NPCEntity[],
+    playerX: number,
+    playerZ: number,
+    playerInVehicle: boolean,
+    allowPlayerOverlap = false,
+  ): { horizSpeed: number; stuck: boolean } {
+    const dx = goalX - this.x;
+    const dz = goalZ - this.z;
+    const distToGoal = Math.hypot(dx, dz);
+
+    let dirX = 0;
+    let dirZ = 0;
+    let targetSpeed = desiredSpeed;
+
+    if (distToGoal > 0.25 && desiredSpeed > 0.05) {
+      dirX = dx / distToGoal;
+      dirZ = dz / distToGoal;
+
+      // Skip expensive multi-whisker obstacle raycasts when far from player (>55m)
+      const nearPlayerForWhiskers =
+        Math.abs(playerX - this.x) < 55 && Math.abs(playerZ - this.z) < 55;
+      if (nearPlayerForWhiskers) {
+        const baseYaw = Math.atan2(-dirX, -dirZ);
+        const rayY = this.feetY + 0.85;
+
+        const centerHit = this.castWhisker(physics, rayY, baseYaw, 1.45);
+        if (centerHit !== null && centerHit < 1.35) {
+          const leftHit = this.castWhisker(physics, rayY, baseYaw + 0.65, 1.45);
+          const rightHit = this.castWhisker(physics, rayY, baseYaw - 0.65, 1.45);
+          const leftScore = leftHit ?? 1.55;
+          const rightScore = rightHit ?? 1.55;
+          const turnSign = leftScore >= rightScore ? 1 : -1;
+          const steeredYaw = baseYaw + turnSign * (centerHit < 0.75 ? 1.15 : 0.72);
+          dirX = -Math.sin(steeredYaw);
+          dirZ = -Math.cos(steeredYaw);
+        }
+      }
+
+      // Soft separation from nearby NPCs with fast AABB reject
+      for (let i = 0; i < allNpcs.length; i++) {
+        const other = allNpcs[i];
+        if (other === this || !other.isAlive() || other.state === 'RidingVehicle') continue;
+        const ox = this.x - other.x;
+        if (ox > 1.05 || ox < -1.05) continue;
+        const oz = this.z - other.z;
+        if (oz > 1.05 || oz < -1.05) continue;
+        const dSq = ox * ox + oz * oz;
+        if (dSq > 0.0001 && dSq < 0.92) {
+          const d = Math.sqrt(dSq);
+          const push = (0.96 - d) * 1.4;
+          dirX += (ox / d) * push;
+          dirZ += (oz / d) * push;
+        }
+      }
+
+      // Companion / NPC non-blocking spacing from on-foot player
+      if (!playerInVehicle && !allowPlayerOverlap) {
+        const px = this.x - playerX;
+        const pz = this.z - playerZ;
+        const pSq = px * px + pz * pz;
+        if (pSq > 0.0001 && pSq < 1.35) {
+          const pd = Math.sqrt(pSq);
+          const push = (1.16 - pd) * 2.1;
+          dirX += (px / pd) * push;
+          dirZ += (pz / pd) * push;
+        }
+      }
+
+      const norm = Math.hypot(dirX, dirZ);
+      if (norm > 0.001) {
+        dirX /= norm;
+        dirZ /= norm;
+      }
+    } else {
+      targetSpeed = 0;
+    }
+
+    const accel = Math.min(1, dt * 11);
+    this.vx = THREE.MathUtils.lerp(this.vx, dirX * targetSpeed, accel);
+    this.vz = THREE.MathUtils.lerp(this.vz, dirZ * targetSpeed, accel);
+
+    const stepX = this.vx * dt;
+    const stepZ = this.vz * dt;
+    const stepDist = Math.hypot(stepX, stepZ);
+
+    let nextX = this.x;
+    let nextZ = this.z;
+
+    if (stepDist > 0.0005) {
+      // Final wall-slide safety check
+      _rayOrigin.x = this.x;
+      _rayOrigin.y = this.feetY + 0.8;
+      _rayOrigin.z = this.z;
+      _rayDir.x = stepX / stepDist;
+      _rayDir.y = 0;
+      _rayDir.z = stepZ / stepDist;
+      const wallHit = physics.castRay(_rayOrigin, _rayDir, stepDist + 0.42, this.collider, undefined, true);
+
+      if (!wallHit) {
+        nextX += stepX;
+        nextZ += stepZ;
+      } else {
+        // Slide tangentially around obstacle
+        const tx = -_rayDir.z * this.stuckStrafeDir;
+        const tz = _rayDir.x * this.stuckStrafeDir;
+        _rayDir.x = tx;
+        _rayDir.z = tz;
+        const slideHit = physics.castRay(_rayOrigin, _rayDir, stepDist + 0.42, this.collider, undefined, true);
+        if (!slideHit) {
+          nextX += tx * stepDist * 0.85;
+          nextZ += tz * stepDist * 0.85;
+        } else {
+          this.stuckStrafeDir *= -1;
+        }
+      }
+    }
+
+    const bound = WORLD_HALF_EXTENT - 6;
+    nextX = THREE.MathUtils.clamp(nextX, -bound, bound);
+    nextZ = THREE.MathUtils.clamp(nextZ, -bound, bound);
+
+    // Throttle ground sample raycasts (~12Hz per NPC) to cut WASM crossings cleanly
+    this.groundRayCooldown -= dt;
+    if (this.groundRayCooldown <= 0) {
+      this.groundRayCooldown = 0.085;
+      _rayOrigin.x = nextX;
+      _rayOrigin.y = this.feetY + 1.15;
+      _rayOrigin.z = nextZ;
+      _rayDir.x = 0;
+      _rayDir.y = -1;
+      _rayDir.z = 0;
+      const groundHit = physics.castRay(_rayOrigin, _rayDir, 3.8, this.collider, undefined, true);
+      if (groundHit) {
+        const sampleY = _rayOrigin.y - groundHit.distance;
+        if (sampleY - this.groundY <= 0.42) {
+          this.groundY = THREE.MathUtils.lerp(this.groundY, sampleY, Math.min(1, dt * 16));
+        } else {
+          // Blocked by too tall ledge — keep horizontal pos
+          nextX = this.x;
+          nextZ = this.z;
+        }
+      }
+    }
+
+    this.x = nextX;
+    this.z = nextZ;
+    this.y = this.groundY + NPC_BOTTOM_OFFSET;
+
+    const horizSpeed = Math.hypot(this.vx, this.vz);
+    if (horizSpeed > 0.25) {
+      const targetYaw = Math.atan2(-this.vx, -this.vz);
+      this.yaw = lerpAngle(this.yaw, targetYaw, dt * 9);
+    }
+
+    // Track stuck progress over 1s windows
+    let stuck = false;
+    if (desiredSpeed > 0.5 && distToGoal > 2.2) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer > 1.2) {
+        const moved = Math.hypot(this.x - this.lastCheckX, this.z - this.lastCheckZ);
+        if (moved < 0.45) {
+          stuck = true;
+          this.stuckStrafeDir *= -1;
+        }
+        this.stuckTimer = 0;
+        this.lastCheckX = this.x;
+        this.lastCheckZ = this.z;
+      }
+    } else {
+      this.stuckTimer = 0;
+      this.lastCheckX = this.x;
+      this.lastCheckZ = this.z;
+    }
+
+    this.body.setNextKinematicTranslation({ x: this.x, y: this.y, z: this.z });
+    this.syncVisualPosition();
+    return { horizSpeed, stuck };
+  }
+
+  private castWhisker(physics: PhysicsWorld, rayY: number, yawAngle: number, dist: number): number | null {
+    _rayOrigin.x = this.x;
+    _rayOrigin.y = rayY;
+    _rayOrigin.z = this.z;
+    _rayDir.x = -Math.sin(yawAngle);
+    _rayDir.y = 0;
+    _rayDir.z = -Math.cos(yawAngle);
+    const hit = physics.castRay(_rayOrigin, _rayDir, dist, this.collider, undefined, true);
+    return hit ? hit.distance : null;
+  }
+
+  public syncVisualPosition(): void {
+    this.mesh.root.position.set(this.x, this.feetY, this.z);
+    if (this.state !== 'Incapacitated') {
+      this.mesh.root.rotation.set(0, this.yaw, 0);
+    }
+  }
+
+  public updateVisualAnimation(dt: number, horizSpeed: number): void {
+    if (this.barkTimer > 0) {
+      this.barkTimer = Math.max(0, this.barkTimer - dt);
+      if (this.barkTimer === 0) this.barkText = null;
+    }
+    if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    if (this.punchAnimTimer > 0) this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
+
+    if (this.state === 'RidingVehicle') {
+      this.applySeatedPose();
+      return;
+    }
+
+    if (this.state === 'Incapacitated') {
+      this.mesh.root.position.set(this.x, this.groundY + 0.16, this.z);
+      this.mesh.root.rotation.set(-Math.PI * 0.48, this.yaw, 0);
+      this.mesh.leftArmPivot.rotation.set(0, 0, -0.4);
+      this.mesh.rightArmPivot.rotation.set(0, 0, 0.4);
+      return;
+    }
+
+    // Keep cigarette ember pulsing subtly for Amir
+    if (this.mesh.cigaretteSmokeTip) {
+      const pulse = 0.8 + 0.35 * Math.sin(performance.now() * 0.008 + this.idleSeed);
+      this.mesh.cigaretteSmokeTip.scale.setScalar(pulse);
+    }
+
+    const m = this.mesh;
+
+    // Punch override
+    if (this.punchAnimTimer > 0) {
+      const p = 1 - this.punchAnimTimer / 0.28;
+      const thrust = Math.sin(p * Math.PI);
+      m.torsoPivot.rotation.set(0.16 * thrust, -0.45 * thrust, 0);
+      m.rightArmPivot.rotation.set(-1.68 * thrust, 0, -0.1);
+      m.rightForearmPivot.rotation.set(0.15, 0, 0);
+      m.leftArmPivot.rotation.set(-0.55, 0, 0.15);
+      m.leftForearmPivot.rotation.set(0.85, 0, 0);
+      return;
+    }
+
+    if (horizSpeed > 0.35) {
+      const isRun = horizSpeed > 3.6;
+      const strideFreq = isRun ? 10.6 : 7.4;
+      const amp = isRun ? 0.78 : 0.48;
+      this.walkPhase += dt * strideFreq * (horizSpeed / (isRun ? 6.5 : 2.6));
+      const s = Math.sin(this.walkPhase);
+
+      m.hips.position.y = 0.88 + Math.abs(Math.cos(this.walkPhase)) * (isRun ? 0.05 : 0.025);
+      m.torsoPivot.rotation.set(isRun ? 0.18 : 0.06, s * (isRun ? 0.12 : 0.05), 0);
+      m.headPivot.rotation.set(-m.torsoPivot.rotation.x * 0.5, 0, 0);
+
+      m.leftLegPivot.rotation.set(s * amp, 0, 0);
+      m.rightLegPivot.rotation.set(-s * amp, 0, 0);
+      m.leftShinPivot.rotation.set(Math.min(0, -Math.max(0, -s) * 0.85 - 0.06), 0, 0);
+      m.rightShinPivot.rotation.set(Math.min(0, -Math.max(0, s) * 0.85 - 0.06), 0, 0);
+
+      // Keep Amir's cigarette arm slightly cooler even while walking
+      const rightSwingScale = this.spec.specialId === 'amir' ? 0.45 : 0.85;
+      m.leftArmPivot.rotation.set(-s * amp * 0.85, 0, 0);
+      m.rightArmPivot.rotation.set(s * amp * rightSwingScale, 0, 0);
+      m.leftForearmPivot.rotation.set(isRun ? 0.92 : 0.34, 0, 0);
+      m.rightForearmPivot.rotation.set(
+        this.spec.specialId === 'amir' ? 0.78 : isRun ? 0.92 : 0.34,
+        0,
+        0,
+      );
+      return;
+    }
+
+    // Idle / Special Character Signature Poses
+    const t = performance.now() * 0.001 + this.idleSeed;
+    m.hips.position.y = THREE.MathUtils.lerp(m.hips.position.y, 0.88 + Math.sin(t * 2) * 0.01, dt * 10);
+    m.leftLegPivot.rotation.set(0.04, 0, 0);
+    m.rightLegPivot.rotation.set(-0.04, 0, 0);
+    m.leftShinPivot.rotation.set(-0.04, 0, 0);
+    m.rightShinPivot.rotation.set(-0.04, 0, 0);
+
+    if (this.state === 'Talking') {
+      const g = Math.sin(t * 4.4);
+      m.torsoPivot.rotation.set(0.03, g * 0.08, 0);
+      m.headPivot.rotation.set(Math.sin(t * 3.1) * 0.06, Math.cos(t * 2.2) * 0.08, 0);
+      m.leftArmPivot.rotation.set(-0.35 + g * 0.16, 0, 0.08);
+      m.rightArmPivot.rotation.set(-0.42 - g * 0.18, 0, -0.08);
+      m.leftForearmPivot.rotation.set(0.75 + g * 0.15, 0, 0);
+      m.rightForearmPivot.rotation.set(0.85 - g * 0.15, 0, 0);
+      return;
+    }
+
+    if (this.spec.specialId === 'sajjad') {
+      // Constant overconfident bodybuilder flexing cycles!
+      const poseCycle = Math.floor((t * 0.32) % 3);
+      if (poseCycle === 0) {
+        // Front double-bicep pose
+        m.torsoPivot.rotation.set(-0.08, Math.sin(t * 1.6) * 0.06, 0);
+        m.headPivot.rotation.set(0.06, Math.sin(t * 1.1) * 0.12, 0);
+        m.leftArmPivot.rotation.set(-0.35, 0, 1.38);
+        m.rightArmPivot.rotation.set(-0.35, 0, -1.38);
+        m.leftForearmPivot.rotation.set(1.55, 0, -0.35);
+        m.rightForearmPivot.rotation.set(1.55, 0, 0.35);
+      } else if (poseCycle === 1) {
+        // Side-chest / lats spread bounce
+        const breath = 0.04 * Math.sin(t * 3.5);
+        m.torsoPivot.rotation.set(-0.06, 0.28, 0);
+        m.headPivot.rotation.set(0.02, -0.25, 0);
+        m.leftArmPivot.rotation.set(-0.6 + breath, 0, 0.55);
+        m.rightArmPivot.rotation.set(-0.75 - breath, 0, -0.55);
+        m.leftForearmPivot.rotation.set(1.25, 0, 0);
+        m.rightForearmPivot.rotation.set(1.4, 0, 0);
+      } else {
+        // One-arm flex + swagger bounce
+        m.torsoPivot.rotation.set(-0.05, -0.18, 0);
+        m.headPivot.rotation.set(0.03, 0.16, 0);
+        m.leftArmPivot.rotation.set(0.05, 0, 0.24);
+        m.rightArmPivot.rotation.set(-0.55, 0, -1.42);
+        m.leftForearmPivot.rotation.set(0.32, 0, 0);
+        m.rightForearmPivot.rotation.set(1.65 + Math.sin(t * 5) * 0.08, 0, 0.25);
+      }
+      return;
+    }
+
+    if (this.spec.specialId === 'amir') {
+      // Relaxed 2006 street swagger + periodic drag from cigarette
+      const smokePhase = (t * 0.24) % 1;
+      const puffing = smokePhase < 0.34 ? Math.sin((smokePhase / 0.34) * Math.PI) : 0;
+      m.torsoPivot.rotation.set(0.02, -0.06 + Math.sin(t * 0.9) * 0.04, 0);
+      m.headPivot.rotation.set(-0.04 * puffing, Math.sin(t * 0.7) * 0.14, 0);
+      m.leftArmPivot.rotation.set(0.08, 0, 0.08);
+      m.leftForearmPivot.rotation.set(0.28, 0, 0);
+      m.rightArmPivot.rotation.set(-0.22 - puffing * 0.92, 0, -0.06);
+      m.rightForearmPivot.rotation.set(0.55 + puffing * 1.15, 0, 0);
+      return;
+    }
+
+    if (this.spec.specialId === 'mersad') {
+      // Restless club-kid energy, bopping + looking around excitedly
+      const beat = Math.sin(t * 4.4);
+      m.hips.position.y = 0.88 + Math.abs(beat) * 0.022;
+      m.torsoPivot.rotation.set(0.03, beat * 0.09, Math.cos(t * 2.2) * 0.03);
+      m.headPivot.rotation.set(beat * 0.07, Math.sin(t * 1.8) * 0.28, 0);
+      m.leftArmPivot.rotation.set(-0.18 + beat * 0.12, 0, 0.12);
+      m.rightArmPivot.rotation.set(-0.22 - beat * 0.14, 0, -0.12);
+      m.leftForearmPivot.rotation.set(0.58, 0, 0);
+      m.rightForearmPivot.rotation.set(0.62, 0, 0);
+      return;
+    }
+
+    // Generic varied pedestrian idle
+    m.torsoPivot.rotation.set(0.02, Math.sin(t * 0.7) * 0.03, 0);
+    m.headPivot.rotation.set(0, Math.sin(t * 0.9) * 0.16, 0);
+    m.leftArmPivot.rotation.set(0.04, 0, 0.04);
+    m.rightArmPivot.rotation.set(-0.04, 0, -0.04);
+    m.leftForearmPivot.rotation.set(0.18, 0, 0);
+    m.rightForearmPivot.rotation.set(0.18, 0, 0);
+  }
+
+  private applySeatedPose(): void {
+    const m = this.mesh;
+    m.hips.position.y = 0.24;
+    m.torsoPivot.rotation.set(0.04, 0, 0);
+    m.headPivot.rotation.set(0, Math.sin(performance.now() * 0.0012 + this.idleSeed) * 0.1, 0);
+    // Seated thighs forward (-Z), shins bent down
+    m.leftLegPivot.rotation.set(-1.38, 0, 0);
+    m.rightLegPivot.rotation.set(-1.38, 0, 0);
+    m.leftShinPivot.rotation.set(1.32, 0, 0);
+    m.rightShinPivot.rotation.set(1.32, 0, 0);
+    m.leftArmPivot.rotation.set(-0.45, 0, 0.1);
+    m.rightArmPivot.rotation.set(-0.45, 0, -0.1);
+    m.leftForearmPivot.rotation.set(0.75, 0, 0);
+    m.rightForearmPivot.rotation.set(0.75, 0, 0);
+  }
+
+  public dispose(scene: THREE.Scene, physics: PhysicsWorld): void {
+    scene.remove(this.mesh.root);
+    this.mesh.dispose();
+    physics.removeRigidBody(this.body, this.collider.handle);
+  }
+}

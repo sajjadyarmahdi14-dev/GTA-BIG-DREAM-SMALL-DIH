@@ -21,12 +21,17 @@ export class InputManager {
   private keys = new Set<string>();
   private jumpQueued = false;
   private interactQueued = false;
+  private talkQueued = false;
+  private attackQueued = false;
+  private companionToggleQueued = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private zoomDelta = 0;
   private isDragging = false;
   private pointerLocked = false;
   private paused = false;
+  private dialogueOpen = false;
+  private suppressNextUnlockPause = false;
   private lastPointerLockExitMs = -1000;
 
   private touchState: VirtualTouchState = {
@@ -40,6 +45,7 @@ export class InputManager {
   };
 
   private onPauseToggle?: () => void;
+  private onPerfToggle?: () => void;
   private onPointerLockChange?: (locked: boolean) => void;
   private onFirstGesture?: () => void;
   private gestureNotified = false;
@@ -51,10 +57,12 @@ export class InputManager {
 
   public setCallbacks(callbacks: {
     onPauseToggle?: () => void;
+    onPerfToggle?: () => void;
     onPointerLockChange?: (locked: boolean) => void;
     onFirstGesture?: () => void;
   }): void {
     this.onPauseToggle = callbacks.onPauseToggle;
+    this.onPerfToggle = callbacks.onPerfToggle;
     this.onPointerLockChange = callbacks.onPointerLockChange;
     this.onFirstGesture = callbacks.onFirstGesture;
   }
@@ -80,8 +88,23 @@ export class InputManager {
     return this.pointerLocked;
   }
 
+  public setDialogueOpen(open: boolean): void {
+    this.dialogueOpen = open;
+    if (open) {
+      this.clearHeldInputs();
+      if (document.pointerLockElement === this.canvas) {
+        this.suppressNextUnlockPause = true;
+        document.exitPointerLock?.();
+      }
+    }
+  }
+
+  public isDialogueOpen(): boolean {
+    return this.dialogueOpen;
+  }
+
   public requestPointerLock(): void {
-    if (this.paused) return;
+    if (this.paused || this.dialogueOpen) return;
     try {
       const maybePromise = this.canvas.requestPointerLock?.() as unknown;
       if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
@@ -99,17 +122,29 @@ export class InputManager {
   }
 
   public addTouchLook(dx: number, dy: number): void {
-    if (this.paused) return;
+    if (this.paused || this.dialogueOpen) return;
     this.lookDeltaX += dx;
     this.lookDeltaY += dy;
   }
 
   public queueJump(): void {
-    if (!this.paused) this.jumpQueued = true;
+    if (!this.paused && !this.dialogueOpen) this.jumpQueued = true;
   }
 
   public queueInteract(): void {
-    if (!this.paused) this.interactQueued = true;
+    if (!this.paused && !this.dialogueOpen) this.interactQueued = true;
+  }
+
+  public queueTalk(): void {
+    if (!this.paused && !this.dialogueOpen) this.talkQueued = true;
+  }
+
+  public queueAttack(): void {
+    if (!this.paused && !this.dialogueOpen) this.attackQueued = true;
+  }
+
+  public queueCompanionToggle(): void {
+    if (!this.paused && !this.dialogueOpen) this.companionToggleQueued = true;
   }
 
   public triggerPause(): void {
@@ -134,12 +169,19 @@ export class InputManager {
     if (e.code === 'Escape') {
       e.preventDefault();
       if (e.repeat) return;
+      if (this.dialogueOpen) return;
       if (performance.now() - this.lastPointerLockExitMs < 80) return;
       this.triggerPause();
       return;
     }
 
-    if (this.paused) return;
+    if ((e.code === 'F3' || e.code === 'Backquote') && !e.repeat) {
+      e.preventDefault();
+      this.onPerfToggle?.();
+      return;
+    }
+
+    if (this.paused || this.dialogueOpen) return;
 
     if (e.code === 'Space' && !e.repeat) {
       e.preventDefault();
@@ -149,6 +191,21 @@ export class InputManager {
     if (e.code === 'KeyF' && !e.repeat) {
       e.preventDefault();
       this.interactQueued = true;
+    }
+
+    if (e.code === 'KeyE' && !e.repeat) {
+      e.preventDefault();
+      this.talkQueued = true;
+    }
+
+    if (e.code === 'KeyQ' && !e.repeat) {
+      e.preventDefault();
+      this.attackQueued = true;
+    }
+
+    if (e.code === 'KeyG' && !e.repeat) {
+      e.preventDefault();
+      this.companionToggleQueued = true;
     }
 
     if (
@@ -184,13 +241,20 @@ export class InputManager {
 
     if (wasLocked && !nowLocked && !this.paused) {
       this.lastPointerLockExitMs = performance.now();
-      this.triggerPause();
+      if (this.suppressNextUnlockPause) {
+        this.suppressNextUnlockPause = false;
+      } else {
+        this.triggerPause();
+      }
     }
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
     this.notifyUserGesture();
-    if (this.paused) return;
+    if (this.paused || this.dialogueOpen) return;
+    if (e.button === 0 && this.pointerLocked) {
+      this.attackQueued = true;
+    }
     if (e.button === 0 || e.button === 2) {
       this.isDragging = true;
       if (!this.pointerLocked && e.button === 0) {
@@ -223,6 +287,9 @@ export class InputManager {
     this.isDragging = false;
     this.jumpQueued = false;
     this.interactQueued = false;
+    this.talkQueued = false;
+    this.attackQueued = false;
+    this.companionToggleQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.zoomDelta = 0;
@@ -279,6 +346,24 @@ export class InputManager {
   public consumeInteract(): boolean {
     const had = this.interactQueued;
     this.interactQueued = false;
+    return had;
+  }
+
+  public consumeTalk(): boolean {
+    const had = this.talkQueued;
+    this.talkQueued = false;
+    return had;
+  }
+
+  public consumeAttack(): boolean {
+    const had = this.attackQueued;
+    this.attackQueued = false;
+    return had;
+  }
+
+  public consumeCompanionToggle(): boolean {
+    const had = this.companionToggleQueued;
+    this.companionToggleQueued = false;
     return had;
   }
 

@@ -39,8 +39,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 35%, rgba(42, 27, 19, 0.86), rgba(10, 10, 14, 0.94));
-  backdrop-filter: blur(6px);
+  background: radial-gradient(circle at 50% 35%, rgba(38, 25, 18, 0.9), rgba(10, 10, 14, 0.96));
 }
 
 .loading-card,
@@ -409,12 +408,20 @@ body,
   transition: width 70ms linear;
 }
 
-/* Interaction Prompt */
-.interaction-prompt {
+/* Interaction Prompts */
+.prompt-stack {
   position: absolute;
   left: 50%;
   bottom: 78px;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.interaction-prompt {
   pointer-events: auto;
   padding: 9px 18px;
   background: rgba(14, 16, 22, 0.9);
@@ -429,6 +436,15 @@ body,
   cursor: pointer;
 }
 
+.talk-prompt {
+  border-color: #34d890;
+}
+
+.talk-prompt b {
+  background: #34d890;
+  color: #0b1b13;
+}
+
 .interaction-prompt b {
   display: inline-block;
   padding: 1px 7px;
@@ -436,6 +452,11 @@ body,
   background: #f2a93b;
   color: #16110a;
   border-radius: 3px;
+}
+
+.talk-prompt b {
+  background: #34d890;
+  color: #081810;
 }
 
 /* Bottom controls banner */
@@ -862,4 +883,450 @@ body.touch-layout .interaction-prompt {
     width: 130px;
     height: 130px;
   }
+}
+
+/* Phase 3: Wanted Stars, Companion HUD, Barks, Dialogue UI, Touch Extensions */
+.hud-wanted-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 4px 10px;
+  background: rgba(18, 22, 34, 0.88);
+  border: 1px solid rgba(77, 163, 255, 0.5);
+  border-radius: 4px;
+}
+
+.hud-wanted-row.is-evading {
+  opacity: 0.72;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.wanted-state {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #7cc0ff;
+}
+
+.wanted-stars {
+  font-size: 16px;
+  letter-spacing: 2px;
+  color: #ffdf5e;
+  text-shadow: 0 0 8px rgba(255, 80, 90, 0.65);
+  animation: wantedPulse 0.9s infinite alternate;
+}
+
+.hud-wanted-row.is-evading .wanted-stars {
+  animation: wantedFade 0.65s infinite alternate;
+}
+
+@keyframes wantedPulse {
+  from { color: #ffe055; }
+  to { color: #ff5d67; }
+}
+
+@keyframes wantedFade {
+  from { opacity: 0.35; }
+  to { opacity: 0.95; }
+}
+
+.companion-hud {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: rgba(14, 20, 18, 0.84);
+  border: 1px solid rgba(52, 216, 144, 0.45);
+  border-radius: 5px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 185px;
+}
+
+.companion-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.companion-name {
+  font-weight: 800;
+  font-size: 13px;
+  color: #effdf5;
+}
+
+.companion-state {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(52, 216, 144, 0.22);
+  color: #54e8a4;
+}
+
+.companion-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.companion-btn {
+  flex: 1;
+  padding: 5px 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  color: #102018;
+  background: #34d890;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.companion-btn.companion-dismiss {
+  background: #373d47;
+  color: #ece6db;
+}
+
+.bark-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 162px;
+  transform: translateX(-50%);
+  max-width: min(520px, 84vw);
+  padding: 7px 14px;
+  background: rgba(12, 15, 20, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 16px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  color: #f6f2e8;
+  text-align: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.bark-speaker {
+  font-weight: 800;
+  color: #f7c252;
+}
+
+.dialogue-overlay {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  z-index: 42;
+  width: min(620px, 92vw);
+  pointer-events: auto;
+}
+
+.dialogue-card {
+  background: rgba(13, 16, 22, 0.96);
+  border: 2px solid rgba(242, 169, 59, 0.72);
+  border-radius: 8px;
+  padding: 16px 18px 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.75);
+}
+
+.dialogue-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.dialogue-speaker {
+  font-family: Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif;
+  font-size: 22px;
+  letter-spacing: 0.04em;
+  color: #f7c252;
+}
+
+.dialogue-role {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #34d890;
+}
+
+.dialogue-text {
+  margin: 0 0 12px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #f4f0e8;
+}
+
+.dialogue-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dialogue-choice-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 5px;
+  color: #fff6e5;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dialogue-choice-btn:hover,
+.dialogue-choice-btn:active {
+  background: rgba(242, 169, 59, 0.24);
+  border-color: #f2a93b;
+}
+
+.choice-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: #f2a93b;
+  color: #16110a;
+  font-weight: 900;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.dialogue-hint {
+  margin-top: 9px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  color: rgba(235, 228, 215, 0.55);
+  text-align: right;
+}
+
+.touch-talk-btn {
+  padding: 9px 14px;
+  border-radius: 8px;
+  background: rgba(52, 216, 144, 0.92);
+  color: #0b1b13;
+  border-color: #ecfff5;
+  font-size: 12px;
+}
+
+.touch-hit-btn {
+  background: rgba(196, 58, 58, 0.84);
+  border-color: rgba(255, 200, 200, 0.72);
+}
+
+body.touch-layout .prompt-stack {
+  display: none;
+}
+
+body.touch-layout .bark-toast {
+  bottom: 120px;
+}
+
+body.touch-layout .dialogue-overlay {
+  bottom: 16px;
+}
+
+/* Performance Diagnostic HUD (Toggleable with F3 or Pause Menu) */
+.perf-overlay {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 35;
+  pointer-events: none;
+  padding: 8px 11px;
+  background: rgba(8, 10, 14, 0.84);
+  border: 1px solid rgba(88, 192, 255, 0.55);
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #dff4ff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+body.touch-layout .perf-overlay {
+  top: 46px;
+  left: 152px;
+  font-size: 10px;
+  padding: 6px 9px;
+}
+
+.perf-title {
+  font-weight: 800;
+  color: #59beff;
+  letter-spacing: 0.08em;
+  margin-bottom: 3px;
+}
+
+.perf-body {
+  margin: 0;
+  white-space: pre;
+  font-family: inherit;
+}
+
+/* Rotate-to-Landscape Prompt Overlay for Mobile Portrait */
+.rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 12, 16, 0.94);
+}
+
+.rotate-card {
+  width: min(360px, 90vw);
+  padding: 22px 20px;
+  text-align: center;
+  background: rgba(18, 21, 28, 0.98);
+  border: 2px solid #f2a93b;
+  border-radius: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.75);
+}
+
+.rotate-icon {
+  font-size: 36px;
+  margin-bottom: 8px;
+}
+
+.rotate-card h2 {
+  font-size: 22px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff6e5;
+  margin-bottom: 8px;
+}
+
+.rotate-card p {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #d4cdc0;
+  margin-bottom: 16px;
+}
+
+.rotate-card button {
+  padding: 10px 14px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-radius: 5px;
+}
+
+/* Touch Landscape Responsive Sizing */
+body.touch-layout.touch-landscape .hud-top-right {
+  top: 10px;
+  right: 12px;
+  gap: 3px;
+}
+
+body.touch-layout.touch-landscape .hud-money {
+  font-size: 24px;
+}
+
+body.touch-layout.touch-landscape .companion-hud {
+  margin-top: 4px;
+  padding: 5px 8px;
+  min-width: 160px;
+}
+
+body.touch-layout.touch-landscape .minimap-frame {
+  width: 112px;
+  height: 112px;
+}
+
+body.touch-layout.touch-landscape .touch-pause-btn {
+  left: 132px;
+  top: 10px;
+}
+
+/* Portrait Fallback Layout (when played in vertical phone orientation) */
+body.touch-layout.touch-portrait .hud-bottom-left {
+  top: 10px;
+  left: 10px;
+  bottom: auto;
+}
+
+body.touch-layout.touch-portrait .minimap-frame {
+  width: 96px;
+  height: 96px;
+}
+
+body.touch-layout.touch-portrait .touch-pause-btn {
+  left: 116px;
+  top: 10px;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+body.touch-layout.touch-portrait .hud-top-right {
+  top: 10px;
+  right: 10px;
+  gap: 2px;
+}
+
+body.touch-layout.touch-portrait .hud-bar-track {
+  width: 82px;
+}
+
+body.touch-layout.touch-portrait .hud-money {
+  font-size: 22px;
+}
+
+body.touch-layout.touch-portrait .hud-coords {
+  display: none;
+}
+
+body.touch-layout.touch-portrait .joystick-base {
+  width: 104px;
+  height: 104px;
+}
+
+body.touch-layout.touch-portrait .touch-round-lg {
+  width: 62px;
+  height: 62px;
+}
+
+body.touch-layout.touch-portrait .touch-round-sm {
+  width: 48px;
+  height: 48px;
+  font-size: 11px;
+}
+
+body.touch-layout.touch-portrait .touch-steer-btn {
+  width: 58px;
+  height: 58px;
+  font-size: 20px;
+}
+
+body.touch-layout.touch-portrait .touch-pedal-brake {
+  width: 58px;
+  height: 66px;
+}
+
+body.touch-layout.touch-portrait .touch-pedal-gas {
+  width: 64px;
+  height: 76px;
 }

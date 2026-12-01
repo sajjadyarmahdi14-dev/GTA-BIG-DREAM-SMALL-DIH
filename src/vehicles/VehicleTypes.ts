@@ -128,6 +128,8 @@ export interface VehicleSpawnSpec {
   yaw: number;
   color: number;
   isTraffic?: boolean;
+  isPolice?: boolean;
+  maxPassengers?: number;
 }
 
 export interface DrivingTelemetry {

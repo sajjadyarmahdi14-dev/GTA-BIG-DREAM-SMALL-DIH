@@ -12,6 +12,7 @@ export interface GameSettings {
   invertY: boolean;
   quality: QualityTier;
   touchControls: TouchControlsMode;
+  showPerfHud: boolean;
 }
 
 export interface BoxColliderSpec {
