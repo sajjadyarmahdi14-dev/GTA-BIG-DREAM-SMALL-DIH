@@ -1,18 +1,37 @@
 import * as THREE from 'three';
-import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 
-const MIN_PITCH = -0.35; // Look up toward sky
-const MAX_PITCH = 1.05;  // Look down from high angle
-const DEFAULT_DISTANCE = 4.9;
-const MIN_DISTANCE = 1.1;
+const MIN_PITCH = -0.32;
+const MAX_PITCH = 1.05;
+const ON_FOOT_DISTANCE = 4.9;
+const MIN_COLLISION_DISTANCE = 1.15;
+
+function lerpAngle(current: number, target: number, factor: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, factor);
+}
+
+export interface CameraTargetParams {
+  targetPos: THREE.Vector3;
+  mode: 'foot' | 'vehicle';
+  vehicleYaw?: number;
+  vehicleSpeed?: number;
+  vehicleTopSpeed?: number;
+  baseDistance?: number;
+  boosting?: boolean;
+}
 
 export class ThirdPersonCamera {
   public readonly camera: THREE.PerspectiveCamera;
   private yaw = 0;
   private pitch = 0.26;
-  private currentDistance = DEFAULT_DISTANCE;
-  private targetPos = new THREE.Vector3();
+  private zoomOffset = 0;
+  private manualLookCooldown = 0;
+  private currentDistance = ON_FOOT_DISTANCE;
+  private currentFov = 60;
+  private smoothTarget = new THREE.Vector3();
+  private hasInitializedTarget = false;
   private desiredCamPos = new THREE.Vector3();
   private rayDir = new THREE.Vector3();
 
@@ -27,7 +46,15 @@ export class ThirdPersonCamera {
   public reset(yaw = 0, pitch = 0.26): void {
     this.yaw = yaw;
     this.pitch = pitch;
-    this.currentDistance = DEFAULT_DISTANCE;
+    this.zoomOffset = 0;
+    this.manualLookCooldown = 0;
+    this.currentDistance = ON_FOOT_DISTANCE;
+    this.currentFov = 60;
+    this.hasInitializedTarget = false;
+  }
+
+  public adjustZoom(delta: number): void {
+    this.zoomOffset = THREE.MathUtils.clamp(this.zoomOffset + delta, -2.0, 4.5);
   }
 
   public setAspect(aspect: number): void {
@@ -38,66 +65,132 @@ export class ThirdPersonCamera {
   public update(
     dt: number,
     lookDelta: { dx: number; dy: number },
+    zoomDelta: number,
     sensitivity: number,
     invertY: boolean,
-    targetWorldPos: THREE.Vector3,
+    params: CameraTargetParams,
     physics: PhysicsWorld,
-    excludeCollider: RAPIER.Collider,
+    excludeHandles: Set<number>,
   ): void {
-    const sensScale = 0.0024 * sensitivity;
-    this.yaw -= lookDelta.dx * sensScale;
-    const ySign = invertY ? -1 : 1;
-    this.pitch = THREE.MathUtils.clamp(
-      this.pitch + lookDelta.dy * sensScale * ySign,
-      MIN_PITCH,
-      MAX_PITCH,
-    );
+    if (Math.abs(zoomDelta) > 0.001) {
+      this.adjustZoom(zoomDelta);
+    }
 
-    this.targetPos.copy(targetWorldPos);
+    const hasLookInput = Math.abs(lookDelta.dx) > 0.01 || Math.abs(lookDelta.dy) > 0.01;
+    if (hasLookInput) {
+      const sensScale = 0.0024 * sensitivity;
+      this.yaw -= lookDelta.dx * sensScale;
+      const ySign = invertY ? -1 : 1;
+      this.pitch = THREE.MathUtils.clamp(
+        this.pitch + lookDelta.dy * sensScale * ySign,
+        MIN_PITCH,
+        MAX_PITCH,
+      );
+      this.manualLookCooldown = 1.6;
+    } else {
+      this.manualLookCooldown = Math.max(0, this.manualLookCooldown - dt);
+    }
 
-    // Camera sits behind player along +forward negated
+    // Smooth target tracking prevents sudden snapping on enter/exit vehicle transitions
+    if (!this.hasInitializedTarget) {
+      this.smoothTarget.copy(params.targetPos);
+      this.hasInitializedTarget = true;
+    } else {
+      const trackSpeed = params.mode === 'vehicle' ? 14 : 18;
+      this.smoothTarget.lerp(params.targetPos, Math.min(1, dt * trackSpeed));
+    }
+
+    let desiredDist = ON_FOOT_DISTANCE + this.zoomOffset * 0.45;
+    let targetFov = 60;
+
+    if (params.mode === 'vehicle') {
+      const vSpeed = Math.abs(params.vehicleSpeed ?? 0);
+      const topSpeed = Math.max(10, params.vehicleTopSpeed ?? 30);
+      const speedNorm = THREE.MathUtils.clamp(vSpeed / topSpeed, 0, 1.25);
+
+      // Gently re-center behind car when moving and player isn't orbiting camera
+      if (
+        params.vehicleYaw !== undefined &&
+        vSpeed > 2.2 &&
+        this.manualLookCooldown <= 0
+      ) {
+        const alignRate = 2.6 * Math.min(1, vSpeed / 12);
+        this.yaw = lerpAngle(this.yaw, params.vehicleYaw, dt * alignRate);
+        this.pitch = THREE.MathUtils.lerp(this.pitch, 0.24, dt * 2.2);
+      }
+
+      const base = params.baseDistance ?? 6.5;
+      desiredDist = THREE.MathUtils.clamp(
+        base + speedNorm * 1.45 + this.zoomOffset,
+        3.5,
+        12.5,
+      );
+      targetFov = 61 + speedNorm * 7.5 + (params.boosting ? 4.0 : 0);
+    } else {
+      desiredDist = THREE.MathUtils.clamp(desiredDist, 2.4, 8.2);
+    }
+
+    if (Math.abs(targetFov - this.currentFov) > 0.05) {
+      this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 6));
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
     const cosPitch = Math.cos(this.pitch);
-    const offsetX = Math.sin(this.yaw) * cosPitch * DEFAULT_DISTANCE;
-    const offsetY = Math.sin(this.pitch) * DEFAULT_DISTANCE;
-    const offsetZ = Math.cos(this.yaw) * cosPitch * DEFAULT_DISTANCE;
+    const offsetX = Math.sin(this.yaw) * cosPitch * desiredDist;
+    const offsetY = Math.sin(this.pitch) * desiredDist;
+    const offsetZ = Math.cos(this.yaw) * cosPitch * desiredDist;
 
     this.desiredCamPos.set(
-      this.targetPos.x + offsetX,
-      this.targetPos.y + offsetY,
-      this.targetPos.z + offsetZ,
+      this.smoothTarget.x + offsetX,
+      this.smoothTarget.y + offsetY,
+      this.smoothTarget.z + offsetZ,
     );
 
-    // Collision pullback ray from player shoulder pivot to desired camera position
-    this.rayDir.subVectors(this.desiredCamPos, this.targetPos);
+    // Collision pullback ray from target pivot to desired camera position
+    this.rayDir.subVectors(this.desiredCamPos, this.smoothTarget);
     const fullDist = this.rayDir.length();
-    let targetDist = fullDist;
+    let clampedDist = fullDist;
 
     if (fullDist > 0.001) {
       this.rayDir.divideScalar(fullDist);
       const hit = physics.castRay(
-        { x: this.targetPos.x, y: this.targetPos.y, z: this.targetPos.z },
+        { x: this.smoothTarget.x, y: this.smoothTarget.y, z: this.smoothTarget.z },
         { x: this.rayDir.x, y: this.rayDir.y, z: this.rayDir.z },
         fullDist,
-        excludeCollider,
+        undefined,
+        excludeHandles,
       );
       if (hit) {
-        targetDist = Math.max(MIN_DISTANCE, hit.distance - 0.32);
+        clampedDist = Math.max(MIN_COLLISION_DISTANCE, hit.distance - 0.35);
       }
     }
 
-    // Fast pull-in on obstruction, smooth ease-out when clear
-    const speed = targetDist < this.currentDistance ? 24 : 8;
+    const pullRate = clampedDist < this.currentDistance ? 24 : 7.5;
     this.currentDistance = THREE.MathUtils.lerp(
       this.currentDistance,
-      targetDist,
-      Math.min(1, dt * speed),
+      clampedDist,
+      Math.min(1, dt * pullRate),
     );
 
+    // Subtle speed shake in vehicle mode at high speed
+    let shakeX = 0;
+    let shakeY = 0;
+    if (params.mode === 'vehicle') {
+      const vSpeed = Math.abs(params.vehicleSpeed ?? 0);
+      if (vSpeed > 18) {
+        const amp = Math.min(0.032, (vSpeed - 18) * 0.0014);
+        const t = performance.now() * 0.045;
+        shakeX = Math.sin(t * 1.7) * amp;
+        shakeY = Math.cos(t * 2.3) * amp * 0.7;
+      }
+    }
+
     this.camera.position.set(
-      this.targetPos.x + this.rayDir.x * this.currentDistance,
-      Math.max(0.35, this.targetPos.y + this.rayDir.y * this.currentDistance),
-      this.targetPos.z + this.rayDir.z * this.currentDistance,
+      this.smoothTarget.x + this.rayDir.x * this.currentDistance + shakeX,
+      Math.max(0.45, this.smoothTarget.y + this.rayDir.y * this.currentDistance + shakeY),
+      this.smoothTarget.z + this.rayDir.z * this.currentDistance,
     );
-    this.camera.lookAt(this.targetPos);
+    this.camera.lookAt(this.smoothTarget);
   }
 }

@@ -45,6 +45,7 @@ export class PlayerController {
   private stamina = 100;
   private health = 100;
   private money = 0;
+  private inVehicle = false;
   private currentSurface: SurfaceType = 'PLAZA';
   private spawnPoint: { x: number; y: number; z: number; yaw: number };
 
@@ -78,8 +79,44 @@ export class PlayerController {
     this.syncVisualPosition();
   }
 
+  public getDimensions(): { halfHeight: number; radius: number } {
+    return { halfHeight: CAPSULE_HALF_HEIGHT, radius: CAPSULE_RADIUS };
+  }
+
+  public isInVehicle(): boolean {
+    return this.inVehicle;
+  }
+
+  public enterVehicle(vx: number, vy: number, vz: number, vyaw: number): void {
+    this.inVehicle = true;
+    this.vel.set(0, 0, 0);
+    this.grounded = true;
+    this.character.root.visible = false;
+    this.syncInsideVehicle(vx, vy, vz, vyaw);
+  }
+
+  public syncInsideVehicle(vx: number, vy: number, vz: number, vyaw: number): void {
+    // Keep kinematic capsule inside vehicle center (excluded by driving casts)
+    this.pos.set(vx, vy + CAPSULE_BOTTOM_OFFSET, vz);
+    this.facingYaw = vyaw;
+    this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
+  }
+
+  public exitVehicleAt(x: number, y: number, z: number, yaw: number): void {
+    this.inVehicle = false;
+    this.pos.set(x, y + CAPSULE_BOTTOM_OFFSET, z);
+    this.vel.set(0, 0, 0);
+    this.facingYaw = yaw;
+    this.grounded = true;
+    this.character.root.visible = true;
+    this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
+    this.syncVisualPosition();
+  }
+
   public respawn(): void {
     const startCenterY = this.spawnPoint.y + CAPSULE_BOTTOM_OFFSET;
+    this.inVehicle = false;
+    this.character.root.visible = true;
     this.pos.set(this.spawnPoint.x, startCenterY, this.spawnPoint.z);
     this.vel.set(0, 0, 0);
     this.facingYaw = this.spawnPoint.yaw;

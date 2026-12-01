@@ -1,4 +1,4 @@
-import type { GameSettings, QualityTier } from './Types.ts';
+import type { GameSettings, QualityTier, TouchControlsMode } from './Types.ts';
 
 const STORAGE_KEY = 'gta_bdsd_settings_v1';
 
@@ -7,6 +7,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: 0.7,
   invertY: false,
   quality: 'medium',
+  touchControls: 'auto',
 };
 
 function clamp(val: number, min: number, max: number): number {
@@ -15,6 +16,10 @@ function clamp(val: number, min: number, max: number): number {
 
 function isValidQuality(val: unknown): val is QualityTier {
   return val === 'high' || val === 'medium' || val === 'low';
+}
+
+function isValidTouchMode(val: unknown): val is TouchControlsMode {
+  return val === 'auto' || val === 'on' || val === 'off';
 }
 
 export class SettingsManager {
@@ -46,6 +51,9 @@ export class SettingsManager {
         quality: isValidQuality(parsed.quality)
           ? parsed.quality
           : DEFAULT_SETTINGS.quality,
+        touchControls: isValidTouchMode(parsed.touchControls)
+          ? parsed.touchControls
+          : DEFAULT_SETTINGS.touchControls,
       };
     } catch {
       return { ...DEFAULT_SETTINGS };

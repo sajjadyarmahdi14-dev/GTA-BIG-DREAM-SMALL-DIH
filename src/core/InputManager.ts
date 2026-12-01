@@ -1,19 +1,43 @@
+import type { DrivingInput } from '../vehicles/VehiclePhysics.ts';
+
 export interface InputAxes {
   forward: number; // +1 forward (W), -1 backward (S)
   right: number;   // +1 right (D), -1 left (A)
   sprint: boolean;
 }
 
+export interface VirtualTouchState {
+  moveForward: number;
+  moveRight: number;
+  sprint: boolean;
+  throttle: number;
+  steer: number;
+  handbrake: boolean;
+  boost: boolean;
+}
+
 export class InputManager {
   private canvas: HTMLCanvasElement;
   private keys = new Set<string>();
   private jumpQueued = false;
+  private interactQueued = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
+  private zoomDelta = 0;
   private isDragging = false;
   private pointerLocked = false;
   private paused = false;
   private lastPointerLockExitMs = -1000;
+
+  private touchState: VirtualTouchState = {
+    moveForward: 0,
+    moveRight: 0,
+    sprint: false,
+    throttle: 0,
+    steer: 0,
+    handbrake: false,
+    boost: false,
+  };
 
   private onPauseToggle?: () => void;
   private onPointerLockChange?: (locked: boolean) => void;
@@ -33,6 +57,13 @@ export class InputManager {
     this.onPauseToggle = callbacks.onPauseToggle;
     this.onPointerLockChange = callbacks.onPointerLockChange;
     this.onFirstGesture = callbacks.onFirstGesture;
+  }
+
+  public notifyUserGesture(): void {
+    if (!this.gestureNotified) {
+      this.gestureNotified = true;
+      this.onFirstGesture?.();
+    }
   }
 
   public setPaused(paused: boolean): void {
@@ -55,7 +86,7 @@ export class InputManager {
       const maybePromise = this.canvas.requestPointerLock?.() as unknown;
       if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
         (maybePromise as Promise<void>).catch(() => {
-          // Pointer lock may be rejected in headless/sandbox environments; drag orbit remains active
+          // Pointer lock may be rejected on mobile or headless environments
         });
       }
     } catch {
@@ -63,14 +94,25 @@ export class InputManager {
     }
   }
 
-  private notifyGesture(): void {
-    if (!this.gestureNotified) {
-      this.gestureNotified = true;
-      this.onFirstGesture?.();
-    }
+  public setTouchState(patch: Partial<VirtualTouchState>): void {
+    this.touchState = { ...this.touchState, ...patch };
   }
 
-  private triggerPauseToggle(): void {
+  public addTouchLook(dx: number, dy: number): void {
+    if (this.paused) return;
+    this.lookDeltaX += dx;
+    this.lookDeltaY += dy;
+  }
+
+  public queueJump(): void {
+    if (!this.paused) this.jumpQueued = true;
+  }
+
+  public queueInteract(): void {
+    if (!this.paused) this.interactQueued = true;
+  }
+
+  public triggerPause(): void {
     this.onPauseToggle?.();
   }
 
@@ -82,18 +124,18 @@ export class InputManager {
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('mousemove', this.handleMouseMove);
+    this.canvas.addEventListener('wheel', this.handleWheel, { passive: true });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    this.notifyGesture();
+    this.notifyUserGesture();
 
     if (e.code === 'Escape') {
       e.preventDefault();
       if (e.repeat) return;
-      // Ignore synthetic/duplicate Escape keydown immediately following pointer-lock exit pause
       if (performance.now() - this.lastPointerLockExitMs < 80) return;
-      this.triggerPauseToggle();
+      this.triggerPause();
       return;
     }
 
@@ -102,6 +144,11 @@ export class InputManager {
     if (e.code === 'Space' && !e.repeat) {
       e.preventDefault();
       this.jumpQueued = true;
+    }
+
+    if (e.code === 'KeyF' && !e.repeat) {
+      e.preventDefault();
+      this.interactQueued = true;
     }
 
     if (
@@ -114,7 +161,8 @@ export class InputManager {
       e.code === 'ArrowLeft' ||
       e.code === 'ArrowRight' ||
       e.code === 'ShiftLeft' ||
-      e.code === 'ShiftRight'
+      e.code === 'ShiftRight' ||
+      e.code === 'Space'
     ) {
       this.keys.add(e.code);
     }
@@ -134,15 +182,14 @@ export class InputManager {
     this.pointerLocked = nowLocked;
     this.onPointerLockChange?.(nowLocked);
 
-    // Pressing Escape while pointer-locked exits lock without always delivering keydown
     if (wasLocked && !nowLocked && !this.paused) {
       this.lastPointerLockExitMs = performance.now();
-      this.triggerPauseToggle();
+      this.triggerPause();
     }
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    this.notifyGesture();
+    this.notifyUserGesture();
     if (this.paused) return;
     if (e.button === 0 || e.button === 2) {
       this.isDragging = true;
@@ -159,7 +206,6 @@ export class InputManager {
   private handleMouseMove = (e: MouseEvent): void => {
     if (this.paused) return;
     if (this.pointerLocked || this.isDragging) {
-      // Clamp extreme mouse spikes on pointer lock transitions
       const dx = Math.max(-180, Math.min(180, e.movementX));
       const dy = Math.max(-180, Math.min(180, e.movementY));
       this.lookDeltaX += dx;
@@ -167,12 +213,28 @@ export class InputManager {
     }
   };
 
+  private handleWheel = (e: WheelEvent): void => {
+    if (this.paused) return;
+    this.zoomDelta += Math.sign(e.deltaY) * 0.65;
+  };
+
   public clearHeldInputs(): void {
     this.keys.clear();
     this.isDragging = false;
     this.jumpQueued = false;
+    this.interactQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
+    this.zoomDelta = 0;
+    this.touchState = {
+      moveForward: 0,
+      moveRight: 0,
+      sprint: false,
+      throttle: 0,
+      steer: 0,
+      handbrake: false,
+      boost: false,
+    };
   }
 
   public getAxes(): InputAxes {
@@ -180,18 +242,43 @@ export class InputManager {
     const s = this.keys.has('KeyS') || this.keys.has('ArrowDown');
     const d = this.keys.has('KeyD') || this.keys.has('ArrowRight');
     const a = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const kbForward = (w ? 1 : 0) - (s ? 1 : 0);
+    const kbRight = (d ? 1 : 0) - (a ? 1 : 0);
 
     return {
-      forward: (w ? 1 : 0) - (s ? 1 : 0),
-      right: (d ? 1 : 0) - (a ? 1 : 0),
-      sprint,
+      forward: Math.max(-1, Math.min(1, kbForward + this.touchState.moveForward)),
+      right: Math.max(-1, Math.min(1, kbRight + this.touchState.moveRight)),
+      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchState.sprint,
+    };
+  }
+
+  public getDrivingInput(): DrivingInput {
+    const w = this.keys.has('KeyW') || this.keys.has('ArrowUp');
+    const s = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const a = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+    const d = this.keys.has('KeyD') || this.keys.has('ArrowRight');
+
+    const kbThrottle = (w ? 1 : 0) - (s ? 1 : 0);
+    // +1 steer = left (A), -1 steer = right (D)
+    const kbSteer = (a ? 1 : 0) - (d ? 1 : 0);
+
+    return {
+      throttle: Math.max(-1, Math.min(1, kbThrottle + this.touchState.throttle)),
+      steer: Math.max(-1, Math.min(1, kbSteer + this.touchState.steer)),
+      handbrake: this.keys.has('Space') || this.touchState.handbrake,
+      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchState.boost,
     };
   }
 
   public consumeJump(): boolean {
     const had = this.jumpQueued;
     this.jumpQueued = false;
+    return had;
+  }
+
+  public consumeInteract(): boolean {
+    const had = this.interactQueued;
+    this.interactQueued = false;
     return had;
   }
 
@@ -203,6 +290,12 @@ export class InputManager {
     return { dx, dy };
   }
 
+  public consumeZoomDelta(): number {
+    const z = this.zoomDelta;
+    this.zoomDelta = 0;
+    return z;
+  }
+
   public dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
@@ -211,5 +304,6 @@ export class InputManager {
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
+    this.canvas.removeEventListener('wheel', this.handleWheel);
   }
 }

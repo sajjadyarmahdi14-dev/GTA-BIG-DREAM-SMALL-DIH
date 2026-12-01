@@ -10,10 +10,14 @@ export const SIDEWALK_TOP_Y = 0.16;
 
 export const DISTRICTS: DistrictZone[] = [
   { name: 'SUNVIEW PARK', minX: -26, maxX: 26, minZ: -26, maxZ: 26 },
-  { name: 'DOWNTOWN NORTH', minX: -120, maxX: 120, minZ: -120, maxZ: -28 },
-  { name: 'MIDTOWN WEST', minX: -120, maxX: -28, minZ: -28, maxZ: 28 },
-  { name: 'CIVIC EAST', minX: 28, maxX: 120, minZ: -28, maxZ: 28 },
-  { name: 'SOUTHPORT & COMMERCE', minX: -120, maxX: 120, minZ: 28, maxZ: 120 },
+  { name: 'NORTHGATE PLAZA', minX: -168, maxX: -100, minZ: -168, maxZ: -100 },
+  { name: 'HARBORVIEW AUTO LOT', minX: 100, maxX: 168, minZ: -168, maxZ: -100 },
+  { name: 'SOUTHPORT TRUCK DEPOT', minX: -168, maxX: -100, minZ: 100, maxZ: 168 },
+  { name: 'SUNBELT GAS & SERVICE', minX: 100, maxX: 168, minZ: 100, maxZ: 168 },
+  { name: 'DOWNTOWN NORTH', minX: -120, maxX: 120, minZ: -120, maxZ: -26 },
+  { name: 'MIDTOWN WEST', minX: -120, maxX: -26, minZ: -26, maxZ: 26 },
+  { name: 'CIVIC EAST', minX: 26, maxX: 120, minZ: -26, maxZ: 26 },
+  { name: 'SOUTHPORT & COMMERCE', minX: -120, maxX: 120, minZ: 26, maxZ: 120 },
   { name: 'OUTER SUNBELT BASIN', minX: -280, maxX: 280, minZ: -280, maxZ: 280 },
 ];
 

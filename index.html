@@ -2,8 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>GTA: BIG DREAM SMALL DIH</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>JELLY CITY • GTA: BIG DREAM SMALL DIH</title>
   </head>
   <body>
     <div id="app">
@@ -11,7 +11,7 @@
 
       <div id="loading-screen" class="overlay-screen">
         <div class="loading-card">
-          <div class="brand-kicker">SUNBELT SANDBOX ENGINE • PHASE 1</div>
+          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 2</div>
           <h1 class="brand-title">GTA: BIG DREAM<br />SMALL DIH</h1>
           <div class="loading-bar-track">
             <div id="loading-bar-fill" class="loading-bar-fill"></div>
@@ -30,7 +30,7 @@
             </div>
             <span id="hud-health-text" class="hud-stat-val">100</span>
           </div>
-          <div class="hud-stat-row">
+          <div class="hud-stat-row" id="hud-stamina-row">
             <span class="hud-stat-label">STAM</span>
             <div class="hud-bar-track">
               <div id="hud-stamina-fill" class="hud-bar-fill stamina-fill" style="width: 100%"></div>
@@ -38,7 +38,7 @@
             <span id="hud-stamina-text" class="hud-stat-val">100</span>
           </div>
           <div class="hud-meta">
-            <span id="hud-district">DOWNTOWN SUNVIEW</span>
+            <span id="hud-district">SUNVIEW PARK</span>
             <span id="hud-speed">0.0 m/s • IDLE</span>
           </div>
           <div class="hud-coords" id="hud-coords">X 0.0 • Y 0.0 • Z 0.0 • 60 FPS</div>
@@ -52,6 +52,34 @@
           <div class="minimap-caption" id="hud-surface">SURFACE: PAVEMENT</div>
         </div>
 
+        <div id="driving-hud" class="driving-hud hidden">
+          <div class="driving-header">
+            <span id="driving-vehicle-name" class="driving-vehicle-name">SUNVIEW CLASSIC</span>
+            <span id="driving-state-badge" class="driving-badge hidden">DRIFT</span>
+          </div>
+          <div class="speedo-main">
+            <svg class="speedo-ring" viewBox="0 0 120 76" aria-hidden="true">
+              <path class="speedo-track" pathLength="100" d="M 14 66 A 48 48 0 1 1 106 66" />
+              <path id="speedo-arc-fill" class="speedo-fill" pathLength="100" d="M 14 66 A 48 48 0 1 1 106 66" />
+            </svg>
+            <div class="speedo-readout">
+              <span id="driving-speed-kmh" class="speedo-kmh">0</span>
+              <span class="speedo-unit">KM/H</span>
+            </div>
+            <div id="driving-gear" class="driving-gear">N</div>
+          </div>
+          <div class="boost-row">
+            <span class="boost-label">BOOST</span>
+            <div class="boost-track">
+              <div id="driving-boost-fill" class="boost-fill" style="width: 100%"></div>
+            </div>
+          </div>
+        </div>
+
+        <button id="interaction-prompt" class="interaction-prompt hidden" type="button">
+          Press <b>F</b> to enter <span id="prompt-vehicle-name">Vehicle</span>
+        </button>
+
         <div class="hud-bottom-center" id="controls-banner">
           <span>Click viewport to lock mouse (or drag to look)</span>
           <span class="sep">•</span>
@@ -61,7 +89,49 @@
           <span class="sep">•</span>
           <span><b>Space</b> Jump</span>
           <span class="sep">•</span>
+          <span><b>F</b> Enter Car</span>
+          <span class="sep">•</span>
           <span><b>Esc</b> Pause</span>
+        </div>
+      </div>
+
+      <!-- Mobile / Android Touch Controls -->
+      <div id="mobile-controls" class="mobile-controls hidden">
+        <div id="touch-look-zone" class="touch-look-zone"></div>
+
+        <button id="btn-touch-pause" class="touch-btn touch-pause-btn" type="button">❚❚ PAUSE</button>
+
+        <div id="touch-walk-controls" class="touch-layer">
+          <div class="touch-left-cluster">
+            <div id="touch-joystick-base" class="joystick-base">
+              <div id="touch-joystick-knob" class="joystick-knob"></div>
+            </div>
+          </div>
+          <div class="touch-right-cluster">
+            <button id="btn-touch-enter" class="touch-btn touch-enter-btn hidden" type="button">ENTER CAR</button>
+            <div class="touch-action-row">
+              <button id="btn-touch-sprint" class="touch-btn touch-round-sm" type="button">RUN</button>
+              <button id="btn-touch-jump" class="touch-btn touch-round-lg" type="button">JUMP</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="touch-drive-controls" class="touch-layer hidden">
+          <div class="touch-left-cluster touch-steer-row">
+            <button id="btn-touch-left" class="touch-btn touch-steer-btn" type="button">◀</button>
+            <button id="btn-touch-right" class="touch-btn touch-steer-btn" type="button">▶</button>
+          </div>
+          <div class="touch-right-cluster">
+            <div class="touch-drive-aux-row">
+              <button id="btn-touch-exit" class="touch-btn touch-exit-btn" type="button">EXIT</button>
+              <button id="btn-touch-boost" class="touch-btn touch-pill-btn" type="button">BOOST</button>
+              <button id="btn-touch-handbrake" class="touch-btn touch-pill-btn" type="button">DRIFT</button>
+            </div>
+            <div class="touch-pedal-row">
+              <button id="btn-touch-brake" class="touch-btn touch-pedal-brake" type="button">BRAKE<br /><small>REV</small></button>
+              <button id="btn-touch-gas" class="touch-btn touch-pedal-gas" type="button">GAS</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -69,14 +139,14 @@
         <div class="pause-panel">
           <div class="pause-header">
             <span class="pause-badge">PAUSED</span>
-            <h2 id="pause-title">GTA: BIG DREAM SMALL DIH</h2>
-            <p class="pause-subtitle">Phase 1 Prototype — Free Roam District</p>
+            <h2 id="pause-title">JELLY CITY • PHASE 2</h2>
+            <p class="pause-subtitle">Vehicles, Driving &amp; Traffic Simulation</p>
           </div>
 
           <div class="pause-controls-grid">
             <div class="setting-item">
               <label for="setting-sensitivity">
-                Mouse Sensitivity <span id="val-sensitivity">1.0x</span>
+                Camera Sensitivity <span id="val-sensitivity">1.0x</span>
               </label>
               <input id="setting-sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1.0" />
             </div>
@@ -98,16 +168,26 @@
               <select id="setting-quality">
                 <option value="high">High (2048px Shadows)</option>
                 <option value="medium" selected>Medium (1024px Shadows)</option>
-                <option value="low">Low (Performance)</option>
+                <option value="low">Low (Mobile / Performance)</option>
+              </select>
+            </div>
+
+            <div class="setting-item setting-inline">
+              <label for="setting-touch">Mobile Touch Controls</label>
+              <select id="setting-touch">
+                <option value="auto" selected>Auto (Touch Devices)</option>
+                <option value="on">Always On</option>
+                <option value="off">Off</option>
               </select>
             </div>
           </div>
 
           <div class="pause-keybinds">
-            <div><kbd>W A S D</kbd> Move</div>
-            <div><kbd>Mouse</kbd> Rotate Camera</div>
-            <div><kbd>Shift</kbd> Sprint</div>
-            <div><kbd>Space</kbd> Jump</div>
+            <div><kbd>W A S D</kbd> Move / Drive</div>
+            <div><kbd>Mouse</kbd> Look / Wheel Zoom</div>
+            <div><kbd>Shift</kbd> Sprint / Boost</div>
+            <div><kbd>Space</kbd> Jump / Handbrake</div>
+            <div><kbd>F</kbd> Enter / Exit Vehicle</div>
             <div><kbd>Esc</kbd> Resume / Pause</div>
           </div>
 

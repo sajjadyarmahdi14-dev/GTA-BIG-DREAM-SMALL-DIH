@@ -1,6 +1,14 @@
 import type { WorldBlueprint } from '../core/Types.ts';
 
-const RADAR_RADIUS_METERS = 72;
+const RADAR_RADIUS_METERS = 76;
+
+export interface MiniMapVehicleMarker {
+  x: number;
+  z: number;
+  yaw: number;
+  isTraffic: boolean;
+  occupied: boolean;
+}
 
 export class MiniMap {
   private canvas: HTMLCanvasElement;
@@ -17,7 +25,13 @@ export class MiniMap {
     this.blueprint = blueprint;
   }
 
-  public render(playerX: number, playerZ: number, playerYaw: number, cameraYaw: number): void {
+  public render(
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    cameraYaw: number,
+    vehicles: readonly MiniMapVehicleMarker[] = [],
+  ): void {
     const { ctx, canvas } = this;
     const w = canvas.width;
     const h = canvas.height;
@@ -70,6 +84,21 @@ export class MiniMap {
         ctx.lineWidth = 1;
         ctx.strokeRect(sx - sw / 2, sy - sh / 2, sw, sh);
       }
+    }
+
+    // Draw nearby vehicles on radar
+    for (const v of vehicles) {
+      if (v.occupied) continue;
+      const vx = cx + (v.x - playerX) * scale;
+      const vy = cy + (v.z - playerZ) * scale;
+      if (Math.hypot(vx - cx, vy - cy) > w / 2 - 4) continue;
+
+      ctx.save();
+      ctx.translate(vx, vy);
+      ctx.rotate(-v.yaw);
+      ctx.fillStyle = v.isTraffic ? '#f5b841' : '#58b8ff';
+      ctx.fillRect(-2.2, -3.4, 4.4, 6.8);
+      ctx.restore();
     }
 
     // Subtle range ring

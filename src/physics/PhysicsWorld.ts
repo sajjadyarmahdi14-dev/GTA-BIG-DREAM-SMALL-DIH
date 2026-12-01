@@ -7,6 +7,14 @@ export interface RayHitResult {
   surface: SurfaceType;
 }
 
+export interface ShapeHitResult {
+  timeOfImpact: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+  colliderHandle: number;
+}
+
 export class PhysicsWorld {
   public readonly world: RAPIER.World;
   private surfaceByCollider = new Map<number, SurfaceType>();
@@ -65,6 +73,28 @@ export class PhysicsWorld {
     return { body, collider };
   }
 
+  public createVehicleBody(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    halfW: number,
+    halfH: number,
+    halfL: number,
+  ): { body: RAPIER.RigidBody; collider: RAPIER.Collider } {
+    const halfYaw = yaw * 0.5;
+    const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased()
+      .setTranslation(x, y, z)
+      .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) });
+    const body = this.world.createRigidBody(bodyDesc);
+    const colDesc = RAPIER.ColliderDesc.cuboid(halfW, halfH, halfL)
+      .setFriction(0.6)
+      .setRestitution(0.1);
+    const collider = this.world.createCollider(colDesc, body);
+    this.surfaceByCollider.set(collider.handle, 'PROP');
+    return { body, collider };
+  }
+
   public createCharacterController(): RAPIER.KinematicCharacterController {
     const controller = this.world.createCharacterController(0.02);
     controller.setUp({ x: 0, y: 1, z: 0 });
@@ -81,6 +111,7 @@ export class PhysicsWorld {
     dir: { x: number; y: number; z: number },
     maxDistance: number,
     excludeCollider?: RAPIER.Collider,
+    excludeHandles?: Set<number>,
   ): RayHitResult | null {
     const ray = new RAPIER.Ray(origin, dir);
     const hit = this.world.castRay(
@@ -90,6 +121,8 @@ export class PhysicsWorld {
       undefined,
       undefined,
       excludeCollider,
+      undefined,
+      excludeHandles ? (col) => !excludeHandles.has(col.handle) : undefined,
     );
     if (!hit) return null;
     const handle = hit.collider.handle;
@@ -98,6 +131,65 @@ export class PhysicsWorld {
       colliderHandle: handle,
       surface: this.surfaceByCollider.get(handle) ?? 'ASPHALT',
     };
+  }
+
+  public castBoxShape(
+    center: { x: number; y: number; z: number },
+    yaw: number,
+    vel: { x: number; y: number; z: number },
+    halfW: number,
+    halfH: number,
+    halfL: number,
+    maxToi: number,
+    excludeHandles: Set<number>,
+  ): ShapeHitResult | null {
+    const halfYaw = yaw * 0.5;
+    const rot = { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) };
+    const shape = new RAPIER.Cuboid(halfW, halfH, halfL);
+    const hit = this.world.castShape(
+      center,
+      rot,
+      vel,
+      shape,
+      0.02,
+      maxToi,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (col) => !excludeHandles.has(col.handle),
+    );
+    if (!hit) return null;
+    return {
+      timeOfImpact: hit.time_of_impact,
+      normalX: hit.normal1.x,
+      normalY: hit.normal1.y,
+      normalZ: hit.normal1.z,
+      colliderHandle: hit.collider.handle,
+    };
+  }
+
+  public isCapsuleSpotClear(
+    x: number,
+    yCenter: number,
+    z: number,
+    halfHeight: number,
+    radius: number,
+    excludeHandles?: Set<number>,
+  ): boolean {
+    const shape = new RAPIER.Capsule(halfHeight * 0.85, radius * 0.9);
+    const hit = this.world.intersectionWithShape(
+      { x, y: yCenter, z },
+      { x: 0, y: 0, z: 0, w: 1 },
+      shape,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      excludeHandles ? (col) => !excludeHandles.has(col.handle) : undefined,
+    );
+    return hit === null;
   }
 
   public getSurfaceForCollider(handle: number): SurfaceType {

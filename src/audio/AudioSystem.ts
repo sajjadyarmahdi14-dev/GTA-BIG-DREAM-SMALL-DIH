@@ -8,6 +8,22 @@ export class AudioSystem {
   private volume = 0.7;
   private paused = false;
 
+  public getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  public getMasterGain(): GainNode | null {
+    return this.masterGain;
+  }
+
+  public getNoiseBuffer(): AudioBuffer | null {
+    return this.noiseBuffer;
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
   public unlock(): void {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {

@@ -1,0 +1,320 @@
+import type { InputManager } from '../core/InputManager.ts';
+import type { TouchControlsMode } from '../core/Types.ts';
+
+export class MobileControls {
+  private root: HTMLElement;
+  private walkPad: HTMLElement;
+  private drivePad: HTMLElement;
+  private lookZone: HTMLElement;
+  private joyBase: HTMLElement;
+  private joyKnob: HTMLElement;
+  private btnEnterCar: HTMLButtonElement;
+  private btnSprint: HTMLButtonElement;
+  private btnJump: HTMLButtonElement;
+  private btnSteerLeft: HTMLButtonElement;
+  private btnSteerRight: HTMLButtonElement;
+  private btnGas: HTMLButtonElement;
+  private btnBrake: HTMLButtonElement;
+  private btnHandbrake: HTMLButtonElement;
+  private btnBoost: HTMLButtonElement;
+  private btnExitCar: HTMLButtonElement;
+  private btnPause: HTMLButtonElement;
+
+  private input: InputManager;
+  private mode: TouchControlsMode = 'auto';
+  private active = false;
+  private driving = false;
+
+  private joyPointerId: number | null = null;
+  private lookPointerId: number | null = null;
+  private lookLastX = 0;
+  private lookLastY = 0;
+
+  private leftHeld = false;
+  private rightHeld = false;
+  private gasHeld = false;
+  private brakeHeld = false;
+  private sprintHeld = false;
+  private handbrakeHeld = false;
+  private boostHeld = false;
+
+  constructor(input: InputManager) {
+    this.input = input;
+    this.root = this.requireEl('mobile-controls');
+    this.walkPad = this.requireEl('touch-walk-controls');
+    this.drivePad = this.requireEl('touch-drive-controls');
+    this.lookZone = this.requireEl('touch-look-zone');
+    this.joyBase = this.requireEl('touch-joystick-base');
+    this.joyKnob = this.requireEl('touch-joystick-knob');
+
+    this.btnEnterCar = this.requireEl('btn-touch-enter') as HTMLButtonElement;
+    this.btnSprint = this.requireEl('btn-touch-sprint') as HTMLButtonElement;
+    this.btnJump = this.requireEl('btn-touch-jump') as HTMLButtonElement;
+    this.btnSteerLeft = this.requireEl('btn-touch-left') as HTMLButtonElement;
+    this.btnSteerRight = this.requireEl('btn-touch-right') as HTMLButtonElement;
+    this.btnGas = this.requireEl('btn-touch-gas') as HTMLButtonElement;
+    this.btnBrake = this.requireEl('btn-touch-brake') as HTMLButtonElement;
+    this.btnHandbrake = this.requireEl('btn-touch-handbrake') as HTMLButtonElement;
+    this.btnBoost = this.requireEl('btn-touch-boost') as HTMLButtonElement;
+    this.btnExitCar = this.requireEl('btn-touch-exit') as HTMLButtonElement;
+    this.btnPause = this.requireEl('btn-touch-pause') as HTMLButtonElement;
+
+    this.bindEvents();
+    this.refreshVisibility();
+  }
+
+  private requireEl(id: string): HTMLElement {
+    const el = document.getElementById(id);
+    if (!el) throw new Error(`Missing mobile control element #${id}`);
+    return el;
+  }
+
+  public static isTouchCapable(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window ||
+        navigator.maxTouchPoints > 0 ||
+        window.matchMedia?.('(pointer: coarse)').matches)
+    );
+  }
+
+  public setTouchMode(mode: TouchControlsMode): void {
+    this.mode = mode;
+    this.refreshVisibility();
+  }
+
+  public isActive(): boolean {
+    return this.active;
+  }
+
+  public setDrivingMode(driving: boolean): void {
+    if (this.driving === driving) return;
+    this.driving = driving;
+    this.resetTouchButtons();
+    if (driving) {
+      this.walkPad.classList.add('hidden');
+      this.drivePad.classList.remove('hidden');
+    } else {
+      this.drivePad.classList.add('hidden');
+      this.walkPad.classList.remove('hidden');
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    if (paused) {
+      this.resetTouchButtons();
+      this.root.classList.add('hidden');
+    } else if (this.active) {
+      this.root.classList.remove('hidden');
+    }
+  }
+
+  public setCanEnterVehicle(canEnter: boolean): void {
+    this.btnEnterCar.classList.toggle('hidden', !canEnter || this.driving);
+  }
+
+  private refreshVisibility(): void {
+    const shouldShow =
+      this.mode === 'on' || (this.mode === 'auto' && MobileControls.isTouchCapable());
+    this.active = shouldShow;
+    document.body.classList.toggle('touch-layout', shouldShow);
+    this.root.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) {
+      this.resetTouchButtons();
+    }
+  }
+
+  private bindEvents(): void {
+    // Virtual Joystick for Walking
+    this.joyBase.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.notifyUserGesture();
+      if (this.joyPointerId !== null) return;
+      this.joyPointerId = e.pointerId;
+      try { this.joyBase.setPointerCapture?.(e.pointerId); } catch {}
+      this.updateJoystick(e.clientX, e.clientY);
+    });
+
+    this.joyBase.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.joyPointerId) return;
+      this.updateJoystick(e.clientX, e.clientY);
+    });
+
+    const releaseJoy = (e: PointerEvent) => {
+      if (e.pointerId !== this.joyPointerId) return;
+      this.joyPointerId = null;
+      this.joyKnob.style.transform = 'translate(-50%, -50%)';
+      this.input.setTouchState({ moveForward: 0, moveRight: 0 });
+    };
+    this.joyBase.addEventListener('pointerup', releaseJoy);
+    this.joyBase.addEventListener('pointercancel', releaseJoy);
+
+    // Camera Touch Orbit on free screen area
+    this.lookZone.addEventListener('pointerdown', (e) => {
+      this.input.notifyUserGesture();
+      if (this.lookPointerId !== null) return;
+      this.lookPointerId = e.pointerId;
+      this.lookLastX = e.clientX;
+      this.lookLastY = e.clientY;
+      try { this.lookZone.setPointerCapture?.(e.pointerId); } catch {}
+    });
+
+    this.lookZone.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.lookPointerId) return;
+      const dx = e.clientX - this.lookLastX;
+      const dy = e.clientY - this.lookLastY;
+      this.lookLastX = e.clientX;
+      this.lookLastY = e.clientY;
+      this.input.addTouchLook(dx * 1.35, dy * 1.35);
+    });
+
+    const releaseLook = (e: PointerEvent) => {
+      if (e.pointerId !== this.lookPointerId) return;
+      this.lookPointerId = null;
+    };
+    this.lookZone.addEventListener('pointerup', releaseLook);
+    this.lookZone.addEventListener('pointercancel', releaseLook);
+
+    // Action tap buttons
+    this.btnJump.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.notifyUserGesture();
+      this.input.queueJump();
+    });
+
+    this.btnEnterCar.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.notifyUserGesture();
+      this.input.queueInteract();
+    });
+
+    this.btnExitCar.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.notifyUserGesture();
+      this.input.queueInteract();
+    });
+
+    this.btnPause.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.notifyUserGesture();
+      this.input.triggerPause();
+    });
+
+    // Hold buttons
+    this.bindHoldButton(this.btnSprint, (held) => {
+      this.sprintHeld = held;
+      this.syncTouchAxes();
+    });
+    this.bindHoldButton(this.btnSteerLeft, (held) => {
+      this.leftHeld = held;
+      this.syncTouchAxes();
+    });
+    this.bindHoldButton(this.btnSteerRight, (held) => {
+      this.rightHeld = held;
+      this.syncTouchAxes();
+    });
+    this.bindHoldButton(this.btnGas, (held) => {
+      this.gasHeld = held;
+      this.syncTouchAxes();
+    });
+    this.bindHoldButton(this.btnBrake, (held) => {
+      this.brakeHeld = held;
+      this.syncTouchAxes();
+    });
+    this.bindHoldButton(this.btnHandbrake, (held) => {
+      this.handbrakeHeld = held;
+      this.syncTouchAxes();
+    });
+    this.bindHoldButton(this.btnBoost, (held) => {
+      this.boostHeld = held;
+      this.syncTouchAxes();
+    });
+  }
+
+  private bindHoldButton(btn: HTMLButtonElement, onChange: (held: boolean) => void): void {
+    let activePointer: number | null = null;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.notifyUserGesture();
+      activePointer = e.pointerId;
+      try { btn.setPointerCapture?.(e.pointerId); } catch {}
+      btn.classList.add('is-pressed');
+      onChange(true);
+    });
+    const release = (e: PointerEvent) => {
+      if (e.pointerId !== activePointer) return;
+      activePointer = null;
+      btn.classList.remove('is-pressed');
+      onChange(false);
+    };
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+  }
+
+  private updateJoystick(clientX: number, clientY: number): void {
+    const rect = this.joyBase.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.36;
+
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+
+    this.joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    const normX = dx / maxR;
+    const normY = dy / maxR;
+    // Screen up (-dy) = forward (+1); screen right (+dx) = right (+1)
+    this.input.setTouchState({
+      moveRight: Math.abs(normX) < 0.12 ? 0 : normX,
+      moveForward: Math.abs(normY) < 0.12 ? 0 : -normY,
+    });
+  }
+
+  private syncTouchAxes(): void {
+    this.input.setTouchState({
+      sprint: this.sprintHeld,
+      throttle: (this.gasHeld ? 1 : 0) - (this.brakeHeld ? 1 : 0),
+      steer: (this.leftHeld ? 1 : 0) - (this.rightHeld ? 1 : 0),
+      handbrake: this.handbrakeHeld,
+      boost: this.boostHeld,
+    });
+  }
+
+  private resetTouchButtons(): void {
+    this.joyPointerId = null;
+    this.lookPointerId = null;
+    this.leftHeld = false;
+    this.rightHeld = false;
+    this.gasHeld = false;
+    this.brakeHeld = false;
+    this.sprintHeld = false;
+    this.handbrakeHeld = false;
+    this.boostHeld = false;
+    this.joyKnob.style.transform = 'translate(-50%, -50%)';
+    for (const b of [
+      this.btnSprint,
+      this.btnSteerLeft,
+      this.btnSteerRight,
+      this.btnGas,
+      this.btnBrake,
+      this.btnHandbrake,
+      this.btnBoost,
+    ]) {
+      b.classList.remove('is-pressed');
+    }
+    this.input.setTouchState({
+      moveForward: 0,
+      moveRight: 0,
+      sprint: false,
+      throttle: 0,
+      steer: 0,
+      handbrake: false,
+      boost: false,
+    });
+  }
+}

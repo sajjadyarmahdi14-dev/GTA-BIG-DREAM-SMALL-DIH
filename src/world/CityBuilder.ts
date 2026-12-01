@@ -410,6 +410,21 @@ export class CityBuilder {
         this.placeStreetLight(rx + 9.2, rz + 9.2, -Math.PI * 0.75);
       }
     }
+
+    // Outer beltway intersections & roadside hydrants / bus shelters
+    for (const [hx, hz] of [
+      [-22.2, 22.2],
+      [22.2, -22.2],
+      [41.8, 22.2],
+      [-41.8, -22.2],
+      [-22.2, 86.2],
+      [22.2, 86.2],
+    ]) {
+      this.placeFireHydrant(hx, hz, SIDEWALK_TOP_Y);
+    }
+
+    this.placeBusShelter(-4.5, 22.5, 0, SIDEWALK_TOP_Y);
+    this.placeBusShelter(4.5, -41.5, Math.PI, SIDEWALK_TOP_Y);
   }
 
   private buildBlocks(): void {
@@ -1004,6 +1019,190 @@ export class CityBuilder {
     for (const [tx, tz, scale] of outerTrees) {
       this.placeTree(tx, tz, 0, scale);
     }
+
+    this.buildDrivingHubs(sidewalkMat);
+  }
+
+  private buildDrivingHubs(sidewalkMat: THREE.MeshStandardMaterial): void {
+    const asphaltMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: this.textures.asphalt, roughness: 0.92 }),
+    );
+    const canopyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe38f29, roughness: 0.45 }),
+    );
+    const pumpMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd93829, roughness: 0.5 }),
+    );
+
+    // 1. Sunbelt Gas & Service Station (128, 128)
+    this.addStaticBoxVisualAndCollider('gas-pad', 128, 0, 128, 48, SIDEWALK_TOP_Y, 48, asphaltMat, 'ASPHALT');
+    this.blueprint.miniMapRects.push({ x: 128, z: 128, width: 48, depth: 48, kind: 'block' });
+    this.buildStructuredBuilding({
+      x: 140,
+      z: 114,
+      w: 18,
+      d: 14,
+      h: 5.5,
+      facade: 'stucco',
+      roofColor: 0x5c4f45,
+      hasParapet: true,
+      awningColor: 0xd95826,
+    });
+    // Gas station overhead canopy & 2 fuel pump islands at x=120
+    const canopyRoof = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(12, 0.75, 18)),
+      canopyMat,
+    );
+    canopyRoof.position.set(120, SIDEWALK_TOP_Y + 4.4, 128);
+    canopyRoof.castShadow = true;
+    this.rootGroup.add(canopyRoof);
+    for (const pz of [122, 134]) {
+      this.addStaticBoxVisualAndCollider(
+        `gas-pillar-${pz}`,
+        120,
+        SIDEWALK_TOP_Y,
+        pz,
+        0.55,
+        4.1,
+        0.55,
+        this.concreteMat,
+        'PROP',
+        true,
+      );
+      this.addStaticBoxVisualAndCollider(
+        `gas-pump-${pz}`,
+        120,
+        SIDEWALK_TOP_Y,
+        pz + 1.4,
+        1.1,
+        1.55,
+        0.85,
+        pumpMat,
+        'PROP',
+        true,
+      );
+    }
+
+    // 2. Northgate Parking Plaza (-128, -128)
+    this.addStaticBoxVisualAndCollider('northgate-pad', -128, 0, -128, 48, SIDEWALK_TOP_Y, 48, asphaltMat, 'ASPHALT');
+    this.blueprint.miniMapRects.push({ x: -128, z: -128, width: 48, depth: 48, kind: 'block' });
+    this.buildStructuredBuilding({
+      x: -144,
+      z: -142,
+      w: 7,
+      d: 7,
+      h: 3.6,
+      facade: 'glass',
+      roofColor: 0x2e3942,
+    });
+    // Painted parking lines (visual only, flush above asphalt)
+    const lineMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe6c85c, roughness: 0.8 }),
+    );
+    for (const px of [-140, -133, -126, -119]) {
+      const stripe = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 0.02, 5.5)), lineMat);
+      stripe.position.set(px, SIDEWALK_TOP_Y + 0.015, -120);
+      this.rootGroup.add(stripe);
+    }
+    this.placeTree(-146, -110, SIDEWALK_TOP_Y, 1.05);
+    this.placeTree(-110, -146, SIDEWALK_TOP_Y, 1.05);
+
+    // 3. Harborview Auto Lot (128, -128)
+    this.addStaticBoxVisualAndCollider('harbor-pad', 128, 0, -128, 48, SIDEWALK_TOP_Y, 48, sidewalkMat, 'SIDEWALK');
+    this.blueprint.miniMapRects.push({ x: 128, z: -128, width: 48, depth: 48, kind: 'block' });
+    this.buildStructuredBuilding({
+      x: 128,
+      z: -142,
+      w: 30,
+      d: 12,
+      h: 7.0,
+      facade: 'glass',
+      roofColor: 0x333c44,
+      hasParapet: true,
+      awningColor: 0x366da8,
+    });
+
+    // 4. Southport Truck Depot (-128, 128)
+    this.addStaticBoxVisualAndCollider('depot-pad', -128, 0, 128, 48, SIDEWALK_TOP_Y, 48, asphaltMat, 'ASPHALT');
+    this.blueprint.miniMapRects.push({ x: -128, z: 128, width: 48, depth: 48, kind: 'block' });
+    this.buildStructuredBuilding({
+      x: -136,
+      z: 140,
+      w: 22,
+      d: 14,
+      h: 8.5,
+      facade: 'industrial',
+      roofColor: 0x454a50,
+      hasHvac: true,
+    });
+    this.placeCrateCluster(-114, 140, SIDEWALK_TOP_Y);
+    this.placeDumpster(-144, 114, SIDEWALK_TOP_Y);
+  }
+
+  private placeFireHydrant(x: number, z: number, groundY: number): void {
+    const hydrantMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xc92c24, roughness: 0.45 }),
+    );
+    const body = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.72, 8)),
+      hydrantMat,
+    );
+    body.position.set(x, groundY + 0.36, z);
+    body.castShadow = true;
+    this.rootGroup.add(body);
+
+    const cap = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.1, 0.18, 0.16, 8)),
+      this.darkMetalMat,
+    );
+    cap.position.set(x, groundY + 0.78, z);
+    this.rootGroup.add(cap);
+
+    this.physics.addStaticCylinder({
+      id: `hydrant-${x}-${z}`,
+      centerX: x,
+      centerY: groundY + 0.4,
+      centerZ: z,
+      radius: 0.24,
+      halfHeight: 0.4,
+      surface: 'PROP',
+    });
+  }
+
+  private placeBusShelter(x: number, z: number, yaw: number, groundY: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, groundY, z);
+    group.rotation.y = yaw;
+
+    const glassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x5c89a6, roughness: 0.2, transparent: true, opacity: 0.55 }),
+    );
+    const roof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 0.15, 1.5)), this.darkMetalMat);
+    roof.position.set(0, 2.35, 0);
+    roof.castShadow = true;
+    group.add(roof);
+
+    const back = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.6, 2.2, 0.08)), glassMat);
+    back.position.set(0, 1.2, -0.58);
+    group.add(back);
+
+    for (const px of [-1.7, 1.7]) {
+      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.1, 2.35, 0.1)), this.darkMetalMat);
+      post.position.set(px, 1.18, -0.58);
+      group.add(post);
+    }
+
+    this.rootGroup.add(group);
+    this.physics.addStaticBox({
+      id: `shelter-${x}-${z}`,
+      centerX: x,
+      centerY: groundY + 1.2,
+      centerZ: z,
+      halfX: 1.9,
+      halfY: 1.2,
+      halfZ: 0.65,
+      surface: 'PROP',
+    });
   }
 
   private buildStructuredBuilding(spec: BuildingSpec): void {

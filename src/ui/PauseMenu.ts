@@ -1,5 +1,5 @@
 import type { SettingsManager } from '../core/Settings.ts';
-import type { QualityTier } from '../core/Types.ts';
+import type { QualityTier, TouchControlsMode } from '../core/Types.ts';
 
 export class PauseMenu {
   private root: HTMLElement;
@@ -9,6 +9,7 @@ export class PauseMenu {
   private volumeVal: HTMLElement;
   private invertYInput: HTMLInputElement;
   private qualitySelect: HTMLSelectElement;
+  private touchSelect: HTMLSelectElement;
   private resumeBtn: HTMLButtonElement;
   private respawnBtn: HTMLButtonElement;
 
@@ -30,6 +31,7 @@ export class PauseMenu {
     this.volumeVal = this.requireEl('val-volume');
     this.invertYInput = this.requireEl('setting-invert-y') as HTMLInputElement;
     this.qualitySelect = this.requireEl('setting-quality') as HTMLSelectElement;
+    this.touchSelect = this.requireEl('setting-touch') as HTMLSelectElement;
     this.resumeBtn = this.requireEl('btn-resume') as HTMLButtonElement;
     this.respawnBtn = this.requireEl('btn-respawn') as HTMLButtonElement;
 
@@ -55,6 +57,11 @@ export class PauseMenu {
     this.qualitySelect.addEventListener('change', () => {
       callbacks.onInteractionSound?.();
       this.settings.update({ quality: this.qualitySelect.value as QualityTier });
+    });
+
+    this.touchSelect.addEventListener('change', () => {
+      callbacks.onInteractionSound?.();
+      this.settings.update({ touchControls: this.touchSelect.value as TouchControlsMode });
     });
 
     this.resumeBtn.addEventListener('click', () => {
@@ -86,6 +93,7 @@ export class PauseMenu {
 
     this.invertYInput.checked = s.invertY;
     this.qualitySelect.value = s.quality;
+    this.touchSelect.value = s.touchControls;
   }
 
   public setVisible(visible: boolean): void {

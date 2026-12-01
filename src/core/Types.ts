@@ -1,5 +1,7 @@
 export type QualityTier = 'high' | 'medium' | 'low';
 
+export type TouchControlsMode = 'auto' | 'on' | 'off';
+
 export type SurfaceType = 'ASPHALT' | 'SIDEWALK' | 'GRASS' | 'PLAZA' | 'PROP';
 
 export type MovementState = 'IDLE' | 'WALK' | 'SPRINT' | 'AIR';
@@ -9,6 +11,7 @@ export interface GameSettings {
   masterVolume: number;
   invertY: boolean;
   quality: QualityTier;
+  touchControls: TouchControlsMode;
 }
 
 export interface BoxColliderSpec {
