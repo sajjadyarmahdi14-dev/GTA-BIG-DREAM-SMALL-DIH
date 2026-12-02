@@ -119,6 +119,10 @@ export class HUD {
     this.hudRoot.classList.remove('hidden');
   }
 
+  public hide(): void {
+    this.hudRoot.classList.add('hidden');
+  }
+
   public setPointerLockedHint(locked: boolean): void {
     this.pointerLocked = locked;
     this.refreshControlsBanner();

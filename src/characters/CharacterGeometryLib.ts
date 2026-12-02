@@ -186,6 +186,7 @@ interface LoftRing {
   offsetX?: number;
   offsetZ?: number;
   squareness?: number;
+  sternumIndent?: number;
 }
 
 /**
@@ -204,6 +205,7 @@ function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = tr
     const sq = ring.squareness ?? 0.28;
     const ox = ring.offsetX ?? 0;
     const oz = ring.offsetZ ?? 0;
+    const indent = ring.sternumIndent ?? 0;
     const v = r / Math.max(1, ringCount - 1);
 
     for (let c = 0; c <= cols; c++) {
@@ -214,7 +216,8 @@ function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = tr
       const sn = Math.sin(theta);
       const sx = Math.sign(sn) * Math.pow(Math.abs(sn), 1 - sq * 0.48);
       const sz = Math.sign(cs) * Math.pow(Math.abs(cs), 1 - sq * 0.48);
-      positions.push(ox + sx * ring.rx, ring.y, oz - sz * ring.rz);
+      const cleftZ = indent > 0 && cs > 0.72 ? indent * Math.pow((cs - 0.72) / 0.28, 1.4) : 0;
+      positions.push(ox + sx * ring.rx, ring.y, oz - sz * ring.rz + cleftZ);
       uvs.push(u, v);
     }
   }
@@ -259,43 +262,69 @@ function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = tr
   return geo;
 }
 
+function sampleHeadRingAtY(hp: HeadProfile, y: number): { rx: number; rz: number; oz: number; sq: number } {
+  const headRings = [
+    { y: 0.056, rx: hp.jawRx * 0.78, rz: hp.jawRz * 0.8, oz: hp.chinForward, sq: hp.squareness },
+    { y: 0.095, rx: hp.jawRx, rz: hp.jawRz, oz: hp.chinForward * 0.85, sq: hp.squareness },
+    { y: 0.162, rx: hp.cheekRx, rz: hp.cheekRz, oz: -0.008, sq: hp.squareness * 0.82 },
+    { y: 0.222, rx: hp.browRx, rz: hp.browRz, oz: -0.012, sq: hp.squareness * 0.72 },
+    { y: 0.285, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, oz: 0.0, sq: 0.24 },
+  ];
+  for (let i = 0; i < headRings.length - 1; i++) {
+    const a = headRings[i];
+    const b = headRings[i + 1];
+    if (y <= b.y || i === headRings.length - 2) {
+      const t = Math.max(0, Math.min(1, (y - a.y) / (b.y - a.y)));
+      return {
+        rx: THREE.MathUtils.lerp(a.rx, b.rx, t),
+        rz: THREE.MathUtils.lerp(a.rz, b.rz, t),
+        oz: THREE.MathUtils.lerp(a.oz, b.oz, t),
+        sq: THREE.MathUtils.lerp(a.sq, b.sq, t),
+      };
+    }
+  }
+  const last = headRings[headRings.length - 1];
+  return { rx: last.rx, rz: last.rz, oz: last.oz, sq: last.sq };
+}
+
 /**
  * Generates a curved contoured facial overlay mesh hugging the -Z face surface of the sculpted head.
  */
 function createFaceOverlayPatchGeometry(shape: FaceShape, expr: FacialExpression): THREE.BufferGeometry {
   const hp = HEAD_PROFILES[shape];
-  const cols = 8;
-  const rows = 5;
+  const cols = 10;
+  const rowSpecs: Array<{ y: number; v: number }> = [
+    { y: 0.088, v: 0.04 },
+    { y: 0.122, v: 0.22 },
+    { y: 0.162, v: 0.43 },
+    { y: 0.194, v: 0.6 },
+    { y: 0.222, v: 0.76 },
+    { y: 0.268, v: 0.96 },
+  ];
+  const rows = rowSpecs.length;
   const exprIdx = EXPRESSION_INDEX[expr];
   const uStart = exprIdx * 0.125;
   const uSpan = 0.125;
-
-  const rowRings: Array<{ y: number; rx: number; rz: number; oz: number; sq: number; v: number }> = [
-    { y: 0.088, rx: hp.jawRx * 0.88, rz: hp.jawRz * 0.96, oz: hp.chinForward * 0.9, sq: hp.squareness, v: 0.04 },
-    { y: 0.128, rx: hp.jawRx * 0.98, rz: hp.jawRz * 1.03, oz: hp.chinForward * 0.8, sq: hp.squareness, v: 0.25 },
-    { y: 0.175, rx: hp.cheekRx * 1.0, rz: hp.cheekRz * 1.0, oz: -0.008, sq: hp.squareness * 0.85, v: 0.5 },
-    { y: 0.222, rx: hp.browRx * 1.0, rz: hp.browRz * 1.01, oz: -0.012, sq: hp.squareness * 0.75, v: 0.76 },
-    { y: 0.268, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, oz: -0.006, sq: hp.squareness * 0.55, v: 0.96 },
-  ];
 
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
   for (let r = 0; r < rows; r++) {
-    const ring = rowRings[r];
+    const { y, v } = rowSpecs[r];
+    const ring = sampleHeadRingAtY(hp, y);
     for (let c = 0; c <= cols; c++) {
       const t = c / cols;
-      // Cover -64deg .. +64deg around front -Z
+      // Match the 10-sided sculpted head chord curvature plus clean 4.8mm outward offset
       const theta = (t - 0.5) * Math.PI * 0.72;
       const cs = Math.cos(theta);
       const sn = Math.sin(theta);
       const sx = Math.sign(sn) * Math.pow(Math.abs(sn), 1 - ring.sq * 0.48);
       const sz = Math.sign(cs) * Math.pow(Math.abs(cs), 1 - ring.sq * 0.48);
-      const px = sx * (ring.rx + 0.0026);
-      const pz = ring.oz - sz * (ring.rz + 0.0028);
-      positions.push(px, ring.y, pz);
-      uvs.push(uStart + t * uSpan, ring.v);
+      const px = sx * (ring.rx + 0.0046);
+      const pz = ring.oz - sz * (ring.rz + 0.0056);
+      positions.push(px, y, pz);
+      uvs.push(uStart + t * uSpan, v);
     }
   }
 
@@ -357,7 +386,6 @@ function drawStylizedFaceTile(
   const lipShade = mixHex(opts.skinColor, 0x3b1815, 0.68);
   const hairHex = `#${new THREE.Color(opts.hairColor).getHexString()}`;
   const matureHairHex = opts.age === 'mature' ? mixHex(opts.hairColor, 0xa8aab2, 0.35) : hairHex;
-  const stubbleMix = mixHex(opts.skinColor, opts.hairColor, 0.45);
   const irisHex = IRIS_HEX[opts.irisTone];
 
   if (opts.age === 'mature') {
@@ -381,18 +409,25 @@ function drawStylizedFaceTile(
 
   // Facial hair under nose/around jaw
   if (opts.facialHair === 'stubble') {
-    ctx.fillStyle = stubbleMix;
-    for (let sy = 84; sy <= 118; sy += 4) {
-      for (let sx = -32; sx <= 30; sx += 5) {
-        if (Math.abs(sx) < 12 && sy < 94) continue;
-        if (sy > 106 && Math.abs(sx) > 22) continue;
-        ctx.fillRect(cx + sx + ((sy >> 2) % 2) * 2, sy, 2, 2);
+    const softTone = mixHex(opts.skinColor, opts.hairColor, 0.16);
+    const midTone = mixHex(opts.skinColor, opts.hairColor, 0.25);
+    for (let sy = 75; sy <= 119; sy += 2) {
+      for (let sx = -32; sx <= 32; sx += 2) {
+        const ax = Math.abs(sx);
+        if (sy < 83) {
+          // Subtle upper-lip stubble curving down toward mouth corners
+          if (sy > 80 || ax > 16 || (sy < 77 && ax < 6)) continue;
+        } else {
+          // Mouth clearance zone + rounded jawline falloff
+          if (ax < 14 && sy < 95) continue;
+          if (sy > 106 && ax > 27 - (sy - 106) * 0.65) continue;
+          if (ax > 29) continue;
+        }
+        const h = ((sx * 73 + sy * 139) & 0x7fffffff) % 11;
+        if (h < 5) continue;
+        ctx.fillStyle = h >= 9 ? midTone : softTone;
+        ctx.fillRect(cx + sx + ((sy >> 1) & 1), sy, 1, 1);
       }
-    }
-    // Upper lip light stubble
-    for (let sx = -14; sx <= 14; sx += 4) {
-      ctx.fillRect(cx + sx, 76, 2, 2);
-      ctx.fillRect(cx + sx + 1, 79, 2, 2);
     }
   } else if (opts.facialHair === 'moustache') {
     ctx.fillStyle = matureHairHex;
@@ -499,10 +534,22 @@ function drawStylizedFaceTile(
     ctx.stroke();
   }
 
-  // Subtle nostrils right under 3D nose tip zone (y ~ 68..71)
+  // Hairline framing top temples & softer oval nostrils right under 3D nose tip
+  ctx.fillStyle = matureHairHex;
+  ctx.beginPath();
+  ctx.moveTo(cx - 46, 0);
+  ctx.lineTo(cx - 42, 17);
+  ctx.quadraticCurveTo(cx - 28, 7, cx, 10);
+  ctx.quadraticCurveTo(cx + 28, 7, cx + 42, 17);
+  ctx.lineTo(cx + 46, 0);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.fillStyle = shadowSkin;
-  ctx.fillRect(cx - 6, 68, 4, 3);
-  ctx.fillRect(cx + 2, 68, 4, 3);
+  ctx.beginPath();
+  ctx.arc(cx - 5, 69, 2.1, 0, Math.PI * 2);
+  ctx.arc(cx + 5, 69, 2.1, 0, Math.PI * 2);
+  ctx.fill();
 
   // Expressive Mouth & Lips
   if (expr === 'happy') {
@@ -572,8 +619,8 @@ export class CharacterLibrary {
   constructor() {
     this.vertexBodyMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.76,
-      metalness: 0.06,
+      roughness: 0.68,
+      metalness: 0.05,
     });
     this.trackedDisposables.push(this.vertexBodyMat);
   }
@@ -751,16 +798,18 @@ export class CharacterLibrary {
     return this.getCachedGeo(`torso:${build}:${looseFactor.toFixed(2)}`, () => {
       const p = BUILD_PRESETS[build];
       const f = looseFactor;
-      return createLoftedGeometry(
-        [
-          { y: 0.01, rx: (p.waistW * 0.52) * f, rz: (p.waistD * 0.52) * f, offsetZ: p.bellyBiasZ * 0.7, squareness: 0.42 },
-          { y: 0.13, rx: (p.waistW * 0.5) * f, rz: (p.waistD * 0.54) * f, offsetZ: p.bellyBiasZ, squareness: 0.42 },
-          { y: 0.28, rx: (p.chestW * 0.52) * f, rz: (p.chestD * 0.54) * f, offsetZ: p.bellyBiasZ * 0.4, squareness: 0.46 },
-          { y: 0.41, rx: (p.shoulderW * 0.51) * f, rz: (p.chestD * 0.53) * f, offsetZ: 0, squareness: 0.48 },
-          { y: 0.485, rx: (p.shoulderW * 0.44) * f, rz: (p.chestD * 0.42) * f, offsetZ: 0.005, squareness: 0.4 },
-        ],
-        10,
-      );
+    const topRingCleft = build === 'muscular' && f <= 1.01 ? 0.014 : 0;
+    const pecPush = build === 'muscular' && f <= 1.01 ? -0.016 : 0;
+    return createLoftedGeometry(
+      [
+        { y: 0.01, rx: (p.waistW * 0.52) * f, rz: (p.waistD * 0.52) * f, offsetZ: p.bellyBiasZ * 0.7, squareness: 0.42 },
+        { y: 0.13, rx: (p.waistW * 0.5) * f, rz: (p.waistD * 0.54) * f, offsetZ: p.bellyBiasZ, squareness: 0.42 },
+        { y: 0.28, rx: (p.chestW * 0.52) * f, rz: (p.chestD * 0.55) * f, offsetZ: p.bellyBiasZ * 0.4 + pecPush, squareness: 0.48 },
+        { y: 0.41, rx: (p.shoulderW * 0.51) * f, rz: (p.chestD * 0.54) * f, offsetZ: pecPush * 0.85, squareness: 0.5, sternumIndent: topRingCleft },
+        { y: 0.485, rx: (p.shoulderW * 0.44) * f, rz: (p.chestD * 0.42) * f, offsetZ: 0.005, squareness: 0.4 },
+      ],
+      12,
+    );
     });
   }
 
@@ -923,46 +972,43 @@ export class CharacterLibrary {
     torsoPivot.add(torsoMesh);
 
     if (topStyle === 'tank_top') {
-      // Tank body covering chest & waist leaving shoulders bare
-      const tank = new THREE.Mesh(this.getTorsoGeo(build, 1.035), shirtMat);
-      tank.scale.set(0.82 * extraSh, 0.88, 1.02);
-      tank.position.set(0, 0.01, 0);
+      // Cleanly wrapped singlet body covering full ribs/chest up to upper sternum leaving shoulders bare
+      const pecPush = build === 'muscular' ? -0.016 : 0;
+      const tank = new THREE.Mesh(
+        this.getCachedGeo(`tank:${build}:${extraSh.toFixed(2)}`, () =>
+          createLoftedGeometry(
+            [
+              { y: 0.012, rx: bp.waistW * 0.545 * extraSh, rz: bp.waistD * 0.55, offsetZ: bp.bellyBiasZ * 0.7, squareness: 0.42 },
+              { y: 0.14, rx: bp.waistW * 0.53 * extraSh, rz: bp.waistD * 0.57, offsetZ: bp.bellyBiasZ, squareness: 0.42 },
+              { y: 0.28, rx: bp.chestW * 0.545 * extraSh, rz: bp.chestD * 0.585, offsetZ: bp.bellyBiasZ * 0.4 + pecPush, squareness: 0.48 },
+              { y: 0.4, rx: bp.shoulderW * 0.49 * extraSh, rz: bp.chestD * 0.57, offsetZ: pecPush * 0.85, squareness: 0.46 },
+              { y: 0.445, rx: bp.shoulderW * 0.42 * extraSh, rz: bp.chestD * 0.51, offsetZ: pecPush * 0.4, squareness: 0.42 },
+            ],
+            12,
+          ),
+        ),
+        shirtMat,
+      );
+      tank.castShadow = true;
       torsoPivot.add(tank);
-      for (const s of [-1, 1]) {
-        const strap = new THREE.Mesh(this.box(0.045, 0.13, bp.chestD * 0.82), shirtMat);
-        strap.position.set(s * bp.chestW * 0.24, 0.415, 0);
-        torsoPivot.add(strap);
-      }
     } else if (topStyle === 'shirtless') {
-      // Sculpted pectoral plates flush against athletic chest taper + trim abs & traps
+      // Clean trapezius neckline transition matching bare muscular deltoids without chest clutter
+      const pecPush = build === 'muscular' ? -0.016 : 0;
       for (const s of [-1, 1]) {
-        const pec = new THREE.Mesh(
-          this.getCachedGeo(`pec:${build}`, () =>
+        const trap = new THREE.Mesh(
+          this.getCachedGeo(`trap:${build}:${s}`, () =>
             createLoftedGeometry(
               [
-                { y: 0, rx: bp.chestW * 0.20, rz: 0.022, squareness: 0.5 },
-                { y: 0.055, rx: bp.chestW * 0.22, rz: 0.024, squareness: 0.48 },
-                { y: 0.115, rx: bp.chestW * 0.18, rz: 0.015, squareness: 0.44 },
+                { y: 0.0, rx: bp.shoulderW * 0.14, rz: bp.chestD * 0.24, squareness: 0.24 },
+                { y: 0.036, rx: bp.neckR * 0.85, rz: bp.chestD * 0.18, squareness: 0.2 },
               ],
               8,
             ),
           ),
           skinMat,
         );
-        pec.position.set(s * bp.chestW * 0.225 * extraSh, 0.285, -bp.chestD * 0.515);
-        torsoPivot.add(pec);
-      }
-      for (let row = 0; row < 3; row++) {
-        for (const s of [-1, 1]) {
-          const ab = new THREE.Mesh(this.box(bp.waistW * 0.19, 0.05, 0.016), skinMat);
-          ab.position.set(s * bp.waistW * 0.135, 0.215 - row * 0.064, -bp.waistD * 0.52);
-          torsoPivot.add(ab);
-        }
-      }
-      for (const s of [-1, 1]) {
-        const trap = new THREE.Mesh(this.box(bp.shoulderW * 0.18, 0.06, bp.chestD * 0.42), skinMat);
-        trap.position.set(s * bp.shoulderW * 0.16 * extraSh, 0.48, 0.012);
-        trap.rotation.z = -s * 0.36;
+        trap.position.set(s * bp.shoulderW * 0.18 * extraSh, 0.456, pecPush * 0.15 + 0.01);
+        trap.rotation.z = -s * 0.42;
         torsoPivot.add(trap);
       }
     }
@@ -971,18 +1017,18 @@ export class CharacterLibrary {
     if (topStyle === 'jacket_open' || topStyle === 'party_shirt') {
       const coatMat = jacketMat ?? accentMat;
       const lapelColor = jacketTrimMat ?? coatMat;
-      // Contoured outer jacket wrapping curved shoulders & back while leaving front open chest V
+      // Contoured outer jacket wrapping curved shoulders & clavicles so inner shirt never peeks through
       const jacketBackLoft = new THREE.Mesh(
         this.getCachedGeo(`jktwrap:${build}`, () =>
           createLoftedGeometry(
             [
-              { y: 0.01, rx: bp.waistW * 0.54, rz: bp.waistD * 0.55, offsetZ: bp.bellyBiasZ * 0.7 + 0.016, squareness: 0.44 },
-              { y: 0.14, rx: bp.waistW * 0.53, rz: bp.waistD * 0.56, offsetZ: bp.bellyBiasZ + 0.016, squareness: 0.44 },
-              { y: 0.3, rx: bp.chestW * 0.55, rz: bp.chestD * 0.56, offsetZ: bp.bellyBiasZ * 0.4 + 0.016, squareness: 0.48 },
-              { y: 0.43, rx: bp.shoulderW * 0.525, rz: bp.chestD * 0.55, offsetZ: 0.014, squareness: 0.46 },
-              { y: 0.489, rx: bp.shoulderW * 0.465, rz: bp.chestD * 0.45, offsetZ: 0.014, squareness: 0.4 },
+              { y: 0.01, rx: bp.waistW * 0.545, rz: bp.waistD * 0.56, offsetZ: bp.bellyBiasZ * 0.7 + 0.014, squareness: 0.44 },
+              { y: 0.14, rx: bp.waistW * 0.535, rz: bp.waistD * 0.57, offsetZ: bp.bellyBiasZ + 0.014, squareness: 0.44 },
+              { y: 0.3, rx: bp.chestW * 0.555, rz: bp.chestD * 0.575, offsetZ: bp.bellyBiasZ * 0.4 + 0.012, squareness: 0.48 },
+              { y: 0.42, rx: bp.shoulderW * 0.535, rz: bp.chestD * 0.565, offsetZ: 0.008, squareness: 0.46 },
+              { y: 0.492, rx: bp.shoulderW * 0.485, rz: bp.chestD * 0.47, offsetZ: 0.004, squareness: 0.4 },
             ],
-            10,
+            12,
           ),
         ),
         coatMat,
@@ -993,32 +1039,35 @@ export class CharacterLibrary {
 
       for (const s of [-1, 1]) {
         const frontPanel = new THREE.Mesh(
-          this.box(bp.chestW * 0.29 * extraSh, 0.44, bp.chestD * 0.42),
+          this.box(bp.chestW * 0.28 * extraSh, 0.4, bp.chestD * 0.36),
           coatMat,
         );
-        frontPanel.position.set(s * bp.chestW * 0.35 * extraSh, 0.245, -bp.chestD * 0.3);
+        frontPanel.position.set(s * bp.chestW * 0.35 * extraSh, 0.23, -bp.chestD * 0.31);
+        frontPanel.rotation.x = 0.08;
         frontPanel.castShadow = true;
         torsoPivot.add(frontPanel);
 
-        // Notched folded lapel collar
-        const lapel = new THREE.Mesh(
-          this.box(bp.chestW * 0.11 * extraSh, 0.165, 0.028),
-          topStyle === 'party_shirt' ? shirtMat : lapelColor,
-        );
-        lapel.position.set(s * bp.chestW * 0.2 * extraSh, 0.4, -bp.chestD * 0.52);
-        lapel.rotation.z = -s * 0.28;
-        torsoPivot.add(lapel);
+        if (topStyle === 'jacket_open') {
+          // Subtle slim lapel strip tucked flush along chest slope (no tall spikes)
+          const lapel = new THREE.Mesh(
+            this.box(bp.chestW * 0.08 * extraSh, 0.115, 0.018),
+            lapelColor,
+          );
+          lapel.position.set(s * bp.chestW * 0.19 * extraSh, 0.358, -bp.chestD * 0.485);
+          lapel.rotation.set(0.24, 0, -s * 0.24);
+          torsoPivot.add(lapel);
+        }
       }
 
-      // Collar stand hugging neck base
+      // Collar stand hugging neck base & covering inner shoulder corners
       const collar = new THREE.Mesh(
         this.getCachedGeo(`jktcol:${build}`, () =>
           createLoftedGeometry(
             [
-              { y: 0.468, rx: bp.neckR * 1.48, rz: bp.neckR * 1.38, offsetZ: 0.01, squareness: 0.2 },
-              { y: 0.515, rx: bp.neckR * 1.44, rz: bp.neckR * 1.32, offsetZ: 0.015, squareness: 0.2 },
+              { y: 0.462, rx: bp.neckR * 1.66, rz: bp.neckR * 1.54, offsetZ: 0.008, squareness: 0.22 },
+              { y: 0.512, rx: bp.neckR * 1.48, rz: bp.neckR * 1.38, offsetZ: 0.012, squareness: 0.2 },
             ],
-            8,
+            10,
           ),
         ),
         lapelColor,
@@ -1031,7 +1080,7 @@ export class CharacterLibrary {
       torsoPivot.add(pocket);
 
       const hoodDrape = new THREE.Mesh(
-        this.box(bp.shoulderW * 0.54, 0.13, 0.15),
+        this.box(bp.shoulderW * 0.52, 0.12, 0.14),
         jacketMat ?? shirtMat,
       );
       hoodDrape.position.set(0, 0.49, 0.075);
@@ -1039,38 +1088,85 @@ export class CharacterLibrary {
       torsoPivot.add(hoodDrape);
 
       for (const s of [-1, 1]) {
-        const stringCord = new THREE.Mesh(this.box(0.012, 0.14, 0.014), sockMat);
-        stringCord.position.set(s * 0.045, 0.4, -bp.chestD * 0.54);
+        const stringCord = new THREE.Mesh(this.box(0.012, 0.13, 0.014), sockMat);
+        stringCord.position.set(s * 0.045, 0.39, -bp.chestD * 0.51);
+        stringCord.rotation.x = 0.15;
         torsoPivot.add(stringCord);
       }
     } else if (topStyle === 'letterman') {
-      const collarRib = new THREE.Mesh(this.box(bp.neckR * 2.8, 0.045, bp.neckR * 2.7), accentMat);
-      collarRib.position.set(0, 0.485, 0);
+      const collarRib = new THREE.Mesh(
+        this.getCachedGeo(`letcol:${build}`, () =>
+          createLoftedGeometry(
+            [
+              { y: 0.464, rx: bp.neckR * 1.62, rz: bp.neckR * 1.48, offsetZ: 0.006, squareness: 0.2 },
+              { y: 0.502, rx: bp.neckR * 1.45, rz: bp.neckR * 1.32, offsetZ: 0.008, squareness: 0.2 },
+            ],
+            10,
+          ),
+        ),
+        accentMat,
+      );
       torsoPivot.add(collarRib);
 
-      const hemRib = new THREE.Mesh(this.box(bp.waistW * 1.03, 0.055, bp.waistD * 1.05), accentMat);
-      hemRib.position.set(0, 0.03, bp.bellyBiasZ * 0.6);
+      const hemRib = new THREE.Mesh(
+        this.getCachedGeo(`lethem:${build}`, () =>
+          createLoftedGeometry(
+            [
+              { y: 0.012, rx: bp.waistW * 0.54, rz: bp.waistD * 0.54, offsetZ: bp.bellyBiasZ * 0.7, squareness: 0.42 },
+              { y: 0.056, rx: bp.waistW * 0.545, rz: bp.waistD * 0.55, offsetZ: bp.bellyBiasZ * 0.7, squareness: 0.42 },
+            ],
+            12,
+          ),
+        ),
+        accentMat,
+      );
       torsoPivot.add(hemRib);
 
-      const stripe = new THREE.Mesh(this.box(0.026, 0.44, 0.025), sockMat);
-      stripe.position.set(0, 0.25, -bp.chestD * 0.52);
+      const stripe = new THREE.Mesh(this.box(0.022, 0.36, 0.016), sockMat);
+      stripe.position.set(0, 0.245, -bp.chestD * 0.518);
+      stripe.rotation.x = 0.16;
       torsoPivot.add(stripe);
 
-      const patch = new THREE.Mesh(this.box(0.075, 0.085, 0.024), accentMat);
+      const patch = new THREE.Mesh(this.box(0.07, 0.08, 0.018), accentMat);
       patch.position.set(bp.chestW * 0.22, 0.34, -bp.chestD * 0.52);
+      patch.rotation.x = 0.12;
       torsoPivot.add(patch);
     } else if (topStyle === 'dress_shirt') {
-      const collarMat = jacketMat ?? this.colorMat(lightenHex(cfg.shirtColor, 0.18), 0.8);
+      const collarMat = jacketMat ?? this.colorMat(lightenHex(cfg.shirtColor, 0.18), 0.78);
+      const placketMat = this.colorMat(darkenHex(cfg.shirtColor, 0.14), 0.8);
+      const neckCollarBand = new THREE.Mesh(
+        this.getCachedGeo(`dscol:${build}`, () =>
+          createLoftedGeometry(
+            [
+              { y: 0.464, rx: bp.neckR * 1.56, rz: bp.neckR * 1.44, offsetZ: 0.006, squareness: 0.2 },
+              { y: 0.502, rx: bp.neckR * 1.42, rz: bp.neckR * 1.32, offsetZ: 0.008, squareness: 0.2 },
+            ],
+            10,
+          ),
+        ),
+        collarMat,
+      );
+      torsoPivot.add(neckCollarBand);
+
+      const placket = new THREE.Mesh(this.box(0.022, 0.36, 0.014), placketMat);
+      placket.position.set(0, 0.25, -bp.chestD * 0.548);
+      placket.rotation.x = 0.13;
+      torsoPivot.add(placket);
       for (const s of [-1, 1]) {
-        const point = new THREE.Mesh(this.box(0.065, 0.055, 0.035), collarMat);
-        point.position.set(s * 0.055, 0.47, -bp.chestD * 0.48);
-        point.rotation.z = s * 0.32;
+        const point = new THREE.Mesh(this.box(0.044, 0.036, 0.018), collarMat);
+        point.position.set(s * 0.04, 0.462, -bp.chestD * 0.462);
+        point.rotation.set(0.24, 0, s * 0.38);
         torsoPivot.add(point);
       }
       if (cfg.tieColor !== undefined) {
-        const tieMat = this.colorMat(cfg.tieColor, 0.68, 0.1);
-        const tie = new THREE.Mesh(this.box(0.044, 0.34, 0.026), tieMat);
-        tie.position.set(0, 0.29, -bp.chestD * 0.53);
+        const tieMat = this.colorMat(cfg.tieColor, 0.62, 0.12);
+        const knot = new THREE.Mesh(this.box(0.038, 0.036, 0.022), tieMat);
+        knot.position.set(0, 0.448, -bp.chestD * 0.49);
+        knot.rotation.x = 0.2;
+        torsoPivot.add(knot);
+        const tie = new THREE.Mesh(this.box(0.034, 0.29, 0.018), tieMat);
+        tie.position.set(0, 0.295, -bp.chestD * 0.552);
+        tie.rotation.x = 0.14;
         torsoPivot.add(tie);
       }
     } else if (topStyle === 'work_vest') {
@@ -1080,11 +1176,12 @@ export class CharacterLibrary {
         this.getCachedGeo(`vest:${build}`, () =>
           createLoftedGeometry(
             [
-              { y: 0.055, rx: bp.waistW * 0.54, rz: bp.waistD * 0.57, offsetZ: bp.bellyBiasZ * 0.9, squareness: 0.44 },
-              { y: 0.24, rx: bp.chestW * 0.55, rz: bp.chestD * 0.58, offsetZ: bp.bellyBiasZ * 0.48, squareness: 0.48 },
-              { y: 0.42, rx: bp.shoulderW * 0.49, rz: bp.chestD * 0.55, offsetZ: 0, squareness: 0.48 },
+              { y: 0.055, rx: bp.waistW * 0.56, rz: bp.waistD * 0.59, offsetZ: bp.bellyBiasZ * 0.9, squareness: 0.44 },
+              { y: 0.14, rx: bp.waistW * 0.545, rz: bp.waistD * 0.59, offsetZ: bp.bellyBiasZ, squareness: 0.44 },
+              { y: 0.28, rx: bp.chestW * 0.565, rz: bp.chestD * 0.6, offsetZ: bp.bellyBiasZ * 0.42, squareness: 0.48 },
+              { y: 0.42, rx: bp.shoulderW * 0.535, rz: bp.chestD * 0.58, offsetZ: 0.0, squareness: 0.48 },
             ],
-            10,
+            12,
           ),
         ),
         vestMat,
@@ -1095,16 +1192,16 @@ export class CharacterLibrary {
       for (const y of [0.16, 0.29]) {
         const band = new THREE.Mesh(
           this.getCachedGeo(`vband:${build}:${y}`, () => {
-            const t = (y - 0.055) / (0.42 - 0.055);
-            const rx = THREE.MathUtils.lerp(bp.waistW * 0.548, bp.chestW * 0.556, t);
-            const rz = THREE.MathUtils.lerp(bp.waistD * 0.578, bp.chestD * 0.586, t);
-            const oz = bp.bellyBiasZ * THREE.MathUtils.lerp(0.9, 0.25, t);
+            const t = (y - 0.14) / (0.28 - 0.14);
+            const rx = THREE.MathUtils.lerp(bp.waistW * 0.56, bp.chestW * 0.58, Math.max(0, Math.min(1, t)));
+            const rz = THREE.MathUtils.lerp(bp.waistD * 0.605, bp.chestD * 0.615, Math.max(0, Math.min(1, t)));
+            const oz = bp.bellyBiasZ * THREE.MathUtils.lerp(1.0, 0.4, Math.max(0, Math.min(1, t)));
             return createLoftedGeometry(
               [
                 { y: y - 0.018, rx, rz, offsetZ: oz, squareness: 0.46 },
                 { y: y + 0.018, rx, rz, offsetZ: oz, squareness: 0.46 },
               ],
-              10,
+              12,
             );
           }),
           stripeMat,
@@ -1131,22 +1228,26 @@ export class CharacterLibrary {
 
     if (cfg.hasChain) {
       const chainMat = cfg.specialId === 'mersad' || cfg.specialId === 'sajjad' ? goldMat : metalMat;
-      const chainR = bp.neckR * 1.48;
+      const chainR = bp.neckR * (cfg.shirtless ? 1.46 : 1.38);
       const chain = new THREE.Mesh(
-        this.getCachedGeo(`chain:${chainR.toFixed(3)}`, () => new THREE.TorusGeometry(chainR, 0.009, 5, 14)),
+        this.getCachedGeo(`chain:${chainR.toFixed(3)}`, () => new THREE.TorusGeometry(chainR, 0.008, 6, 16)),
         chainMat,
       );
-      chain.rotation.x = Math.PI * 0.44;
-      chain.position.set(0, 0.482, -0.018);
+      chain.rotation.x = Math.PI * 0.47;
+      chain.position.set(0, cfg.shirtless ? 0.486 : 0.498, cfg.shirtless ? -0.014 : 0.002);
       torsoPivot.add(chain);
 
       if (cfg.specialId === 'sajjad') {
-        const dropStrap = new THREE.Mesh(this.box(0.018, 0.082, 0.014), goldMat);
-        dropStrap.position.set(0, 0.425, -bp.chestD * 0.52);
-        dropStrap.rotation.x = 0.26;
+        const dropStrap = new THREE.Mesh(this.box(0.016, 0.072, 0.012), goldMat);
+        dropStrap.position.set(0, 0.435, -bp.chestD * 0.49);
+        dropStrap.rotation.x = 0.22;
         torsoPivot.add(dropStrap);
-        const medallion = new THREE.Mesh(this.box(0.052, 0.058, 0.016), goldMat);
-        medallion.position.set(0, 0.382, -bp.chestD * 0.548);
+        const medallion = new THREE.Mesh(
+          this.getCachedGeo('medallion', () => new THREE.CylinderGeometry(0.024, 0.024, 0.014, 10)),
+          goldMat,
+        );
+        medallion.rotation.x = Math.PI * 0.5 + 0.16;
+        medallion.position.set(0, 0.39, -bp.chestD * 0.525);
         torsoPivot.add(medallion);
       }
     }
@@ -1159,7 +1260,7 @@ export class CharacterLibrary {
       this.getLimbGeo('neck', bp.neckR * 0.92, bp.neckR * 0.98, bp.neckR * 1.12, 0.105, 0.095, 0.12),
       skinMat,
     );
-    neck.rotation.x = 0.09; // Natural forward cervical angle
+    neck.rotation.x = -0.06; // Natural forward cervical angle
     headPivot.add(neck);
 
     const headMesh = new THREE.Mesh(this.getHeadGeo(faceShape), skinMat);
@@ -1167,14 +1268,26 @@ export class CharacterLibrary {
     headPivot.add(headMesh);
 
     const hp = HEAD_PROFILES[faceShape];
-    // Sculpted Ears
+    // Sculpted Tapered Ears
     for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(this.box(0.028, 0.066, 0.042), skinMat);
-      ear.position.set(s * (hp.cheekRx + 0.008), 0.195, 0.008);
+      const ear = new THREE.Mesh(
+        this.getCachedGeo(`ear:${s}`, () =>
+          createLoftedGeometry(
+            [
+              { y: -0.028, rx: 0.011, rz: 0.016, squareness: 0.2 },
+              { y: 0.0, rx: 0.015, rz: 0.022, squareness: 0.2 },
+              { y: 0.03, rx: 0.013, rz: 0.02, offsetZ: 0.004, squareness: 0.2 },
+            ],
+            6,
+          ),
+        ),
+        skinMat,
+      );
+      ear.position.set(s * (hp.cheekRx + 0.008), 0.194, 0.008);
       ear.rotation.y = s * 0.28;
       headPivot.add(ear);
-      const earHollow = new THREE.Mesh(this.box(0.012, 0.04, 0.022), darkSkinMat);
-      earHollow.position.set(s * (hp.cheekRx + 0.017), 0.195, 0.006);
+      const earHollow = new THREE.Mesh(this.box(0.008, 0.034, 0.018), darkSkinMat);
+      earHollow.position.set(s * (hp.cheekRx + 0.017), 0.194, 0.007);
       headPivot.add(earHollow);
     }
 
@@ -1218,13 +1331,29 @@ export class CharacterLibrary {
 
     if (cfg.headphoneColor !== undefined) {
       const hpMat = this.colorMat(cfg.headphoneColor, 0.45, 0.3);
-      const band = new THREE.Mesh(this.box(hp.browRx * 2.28, 0.032, 0.042), hpMat);
-      band.position.set(0, hp.crownH + 0.028, 0);
+      const cushionMat = this.colorMat(0x1b1d22, 0.78, 0.06);
+      const archR = hp.cheekRx + 0.022;
+      const band = new THREE.Mesh(
+        this.getCachedGeo(`hband:${archR.toFixed(3)}`, () => new THREE.TorusGeometry(archR, 0.014, 6, 16, Math.PI)),
+        hpMat,
+      );
+      band.position.set(0, 0.228, 0.01);
       headPivot.add(band);
       for (const s of [-1, 1]) {
-        const cup = new THREE.Mesh(this.box(0.038, 0.088, 0.082), hpMat);
-        cup.position.set(s * (hp.cheekRx + 0.02), 0.195, 0.01);
+        const cup = new THREE.Mesh(
+          this.getCachedGeo('hcup', () => new THREE.CylinderGeometry(0.042, 0.042, 0.028, 10)),
+          hpMat,
+        );
+        cup.rotation.z = Math.PI * 0.5;
+        cup.position.set(s * (hp.cheekRx + 0.022), 0.195, 0.01);
         headPivot.add(cup);
+        const pad = new THREE.Mesh(
+          this.getCachedGeo('hpad', () => new THREE.CylinderGeometry(0.036, 0.036, 0.014, 10)),
+          cushionMat,
+        );
+        pad.rotation.z = Math.PI * 0.5;
+        pad.position.set(s * (hp.cheekRx + 0.01), 0.195, 0.01);
+        headPivot.add(pad);
       }
     }
 
@@ -1500,7 +1629,7 @@ export class CharacterLibrary {
         crown.castShadow = true;
         headPivot.add(crown);
 
-        if (hairStyle === 'pompadour') {
+        if (hairStyle === 'pompadour' && hatStyle === 'none') {
           const wave = new THREE.Mesh(
             this.getCachedGeo(`pomp:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
@@ -1516,7 +1645,7 @@ export class CharacterLibrary {
           );
           wave.castShadow = true;
           headPivot.add(wave);
-        } else if (hairStyle === 'spiky_club') {
+        } else if (hairStyle === 'spiky_club' && hatStyle === 'none') {
           const spikeOffsets: Array<[number, number, number, number, number]> = [
             [-0.072, 0.385, -0.045, -0.25, 0.22],
             [0.0, 0.405, -0.055, -0.35, 0],
@@ -1550,54 +1679,99 @@ export class CharacterLibrary {
           ridge.castShadow = true;
           headPivot.add(ridge);
           for (const s of [-1, 1]) {
-            const burn = new THREE.Mesh(this.box(0.02, 0.085, 0.032), hairMat);
-            burn.position.set(s * (hp.cheekRx + 0.002), 0.215, -0.015);
+            const burn = new THREE.Mesh(this.box(0.018, 0.08, 0.028), hairMat);
+            burn.position.set(s * (hp.cheekRx + 0.001), 0.215, -0.015);
             headPivot.add(burn);
           }
         } else if (hairStyle === 'fade_short') {
-          const flatTop = new THREE.Mesh(this.box(hp.browRx * 1.65, 0.052, hp.browRz * 1.75), hairMat);
-          flatTop.position.set(0, 0.345, -0.004);
-          headPivot.add(flatTop);
-        } else if (hairStyle === 'curly_afro') {
-          const puffs: Array<[number, number, number, number]> = [
-            [0, 0.33, 0.01, 0.135],
-            [-0.075, 0.31, -0.02, 0.095],
-            [0.075, 0.31, -0.02, 0.095],
-            [0, 0.305, 0.07, 0.1],
-            [-0.07, 0.31, 0.055, 0.09],
-            [0.07, 0.31, 0.055, 0.09],
-          ];
-          for (const [x, y, z, r] of puffs) {
-            const puff = new THREE.Mesh(
-              this.getCachedGeo(`afro:${r}`, () => new THREE.DodecahedronGeometry(r, 0)),
-              hairMat,
-            );
-            puff.position.set(x, y, z);
-            headPivot.add(puff);
-          }
-        } else if (hairStyle === 'side_part') {
-          const leftBulk = new THREE.Mesh(this.box(hp.browRx * 1.25, 0.055, hp.browRz * 1.85), hairMat);
-          leftBulk.position.set(-0.026, 0.345, -0.008);
-          leftBulk.rotation.z = 0.08;
-          headPivot.add(leftBulk);
-        } else if (hairStyle === 'bob_cut') {
-          for (const s of [-1, 1]) {
-            const curtain = new THREE.Mesh(this.box(0.055, 0.2, 0.155), hairMat);
-            curtain.position.set(s * (hp.browRx + 0.008), 0.195, 0.022);
-            headPivot.add(curtain);
-          }
-          const napeCurtain = new THREE.Mesh(this.box(hp.browRx * 2.04, 0.21, 0.085), hairMat);
-          napeCurtain.position.set(0, 0.185, hp.browRz * 0.78);
-          headPivot.add(napeCurtain);
-        } else if (hairStyle === 'high_ponytail') {
-          const tail = new THREE.Mesh(
-            this.getLimbGeo('ponytail', 0.044, 0.058, 0.032, 0.22, 0.22, 0.2),
+          const flatTop = new THREE.Mesh(
+            this.getCachedGeo(`fade:${hp.browRx.toFixed(3)}`, () =>
+              createLoftedGeometry(
+                [
+                  { y: 0.3, rx: hp.browRx * 0.98, rz: hp.browRz * 0.98, offsetZ: -0.004, squareness: 0.32 },
+                  { y: 0.342, rx: hp.browRx * 0.92, rz: hp.browRz * 0.94, offsetZ: -0.008, squareness: 0.34 },
+                  { y: 0.364, rx: hp.browRx * 0.76, rz: hp.browRz * 0.78, offsetZ: -0.006, squareness: 0.28 },
+                ],
+                10,
+              ),
+            ),
             hairMat,
           );
-          tail.position.set(0, 0.27, hp.browRz * 0.98);
-          tail.rotation.x = 0.45;
+          flatTop.castShadow = true;
+          headPivot.add(flatTop);
+        } else if (hairStyle === 'curly_afro') {
+          if (hatStyle === 'none') {
+            const puffs: Array<[number, number, number, number]> = [
+              [0, 0.33, 0.01, 0.135],
+              [-0.075, 0.31, -0.02, 0.095],
+              [0.075, 0.31, -0.02, 0.095],
+              [0, 0.305, 0.07, 0.1],
+              [-0.07, 0.31, 0.055, 0.09],
+              [0.07, 0.31, 0.055, 0.09],
+            ];
+            for (const [x, y, z, r] of puffs) {
+              const puff = new THREE.Mesh(
+                this.getCachedGeo(`afro:${r}`, () => new THREE.DodecahedronGeometry(r, 0)),
+                hairMat,
+              );
+              puff.position.set(x, y, z);
+              headPivot.add(puff);
+            }
+          } else {
+            // When wearing a hat or beanie, puff hair around the temples & back collar below brim
+            const rimCurls = new THREE.Mesh(
+              this.getCachedGeo(`afrorim:${hp.browRx.toFixed(3)}`, () =>
+                createLoftedGeometry(
+                  [
+                    { y: 0.215, rx: hp.cheekRx * 1.12, rz: hp.cheekRz * 0.95, offsetZ: 0.024, squareness: 0.16 },
+                    { y: 0.268, rx: hp.browRx * 1.18, rz: hp.browRz * 1.06, offsetZ: 0.012, squareness: 0.16 },
+                  ],
+                  10,
+                ),
+              ),
+              hairMat,
+            );
+            headPivot.add(rimCurls);
+          }
+        } else if (hairStyle === 'side_part') {
+          const leftBulk = new THREE.Mesh(
+            this.getCachedGeo(`sidepart:${hp.browRx.toFixed(3)}`, () =>
+              createLoftedGeometry(
+                [
+                  { y: 0.295, rx: hp.browRx * 0.98, rz: hp.browRz * 1.02, offsetX: -0.01, offsetZ: -0.008, squareness: 0.26 },
+                  { y: 0.34, rx: hp.browRx * 0.88, rz: hp.browRz * 0.94, offsetX: -0.016, offsetZ: -0.012, squareness: 0.24 },
+                  { y: 0.368, rx: hp.browRx * 0.64, rz: hp.browRz * 0.7, offsetX: -0.012, offsetZ: -0.008, squareness: 0.2 },
+                ],
+                10,
+              ),
+            ),
+            hairMat,
+          );
+          headPivot.add(leftBulk);
+        } else if (hairStyle === 'bob_cut') {
+          const bobDrape = new THREE.Mesh(
+            this.getCachedGeo(`bob:${hp.browRx.toFixed(3)}`, () =>
+              createLoftedGeometry(
+                [
+                  { y: 0.085, rx: hp.browRx * 1.12, rz: hp.browRz * 0.85, offsetZ: hp.browRz * 0.25, squareness: 0.26 },
+                  { y: 0.185, rx: hp.browRx * 1.16, rz: hp.browRz * 0.92, offsetZ: hp.browRz * 0.2, squareness: 0.26 },
+                  { y: 0.285, rx: hp.browRx * 1.08, rz: hp.browRz * 0.86, offsetZ: hp.browRz * 0.15, squareness: 0.24 },
+                ],
+                10,
+              ),
+            ),
+            hairMat,
+          );
+          headPivot.add(bobDrape);
+        } else if (hairStyle === 'high_ponytail') {
+          const tail = new THREE.Mesh(
+            this.getLimbGeo('ponytail', 0.042, 0.056, 0.028, 0.22, 0.0, 0.2),
+            hairMat,
+          );
+          tail.position.set(0, 0.285, hp.browRz * 0.98);
+          tail.rotation.x = 0.42;
           headPivot.add(tail);
-        } else if (hairStyle === 'top_bun') {
+        } else if (hairStyle === 'top_bun' && hatStyle === 'none') {
           const bun = new THREE.Mesh(
             this.getCachedGeo('bun', () => new THREE.SphereGeometry(0.068, 8, 7)),
             hairMat,
@@ -1605,24 +1779,37 @@ export class CharacterLibrary {
           bun.position.set(0, 0.385, 0.025);
           headPivot.add(bun);
         } else if (hairStyle === 'long_wavy') {
-          for (const s of [-1, 1]) {
-            const sideLock = new THREE.Mesh(this.box(0.052, 0.255, 0.14), hairMat);
-            sideLock.position.set(s * (hp.browRx + 0.01), 0.175, 0.032);
-            headPivot.add(sideLock);
-          }
-          const backCurtain = new THREE.Mesh(this.box(hp.browRx * 2.08, 0.26, 0.095), hairMat);
-          backCurtain.position.set(0, 0.175, hp.browRz * 0.8);
-          headPivot.add(backCurtain);
+          const longDrape = new THREE.Mesh(
+            this.getCachedGeo(`longw:${hp.browRx.toFixed(3)}`, () =>
+              createLoftedGeometry(
+                [
+                  { y: 0.025, rx: hp.browRx * 1.18, rz: hp.browRz * 0.82, offsetZ: hp.browRz * 0.32, squareness: 0.24 },
+                  { y: 0.15, rx: hp.browRx * 1.16, rz: hp.browRz * 0.9, offsetZ: hp.browRz * 0.24, squareness: 0.24 },
+                  { y: 0.275, rx: hp.browRx * 1.08, rz: hp.browRz * 0.86, offsetZ: hp.browRz * 0.16, squareness: 0.24 },
+                ],
+                10,
+              ),
+            ),
+            hairMat,
+          );
+          headPivot.add(longDrape);
         } else if (hairStyle === 'dreads_short') {
-          for (const dx of [-0.085, -0.042, 0, 0.042, 0.085]) {
-            const loc = new THREE.Mesh(this.box(0.034, 0.16, 0.045), hairMat);
-            loc.position.set(dx, 0.23, hp.browRz * 0.92);
-            loc.rotation.x = 0.14;
+          for (const dx of [-0.075, -0.038, 0, 0.038, 0.075]) {
+            const loc = new THREE.Mesh(
+              this.getLimbGeo('dread', 0.019, 0.021, 0.015, 0.16, 0.0, 0.16),
+              hairMat,
+            );
+            loc.position.set(dx, 0.285, hp.browRz * 0.86);
+            loc.rotation.x = 0.16;
             headPivot.add(loc);
           }
           for (const s of [-1, 1]) {
-            const sideLoc = new THREE.Mesh(this.box(0.036, 0.14, 0.11), hairMat);
-            sideLoc.position.set(s * (hp.browRx + 0.008), 0.235, 0.01);
+            const sideLoc = new THREE.Mesh(
+              this.getLimbGeo('sdread', 0.018, 0.021, 0.015, 0.14, 0.0, 0.16),
+              hairMat,
+            );
+            sideLoc.position.set(s * (hp.browRx * 0.95), 0.285, 0.02);
+            sideLoc.rotation.z = s * 0.08;
             headPivot.add(sideLoc);
           }
         } else if (hairStyle === 'receding_mature') {
@@ -1636,18 +1823,50 @@ export class CharacterLibrary {
       const capMat = this.colorMat(0x16243a, 0.72, 0.08);
       const visorMat = this.colorMat(0x111317, 0.35, 0.2);
       const capGold = this.colorMat(0xf5c842, 0.26, 0.85);
-      const crown = new THREE.Mesh(this.box(0.265, 0.088, 0.28), capMat);
-      crown.position.set(0, 0.325, -0.005);
+      const crown = new THREE.Mesh(
+        this.getCachedGeo('polcap_crown', () =>
+          createLoftedGeometry(
+            [
+              { y: 0.28, rx: 0.118, rz: 0.126, squareness: 0.28 },
+              { y: 0.325, rx: 0.132, rz: 0.142, offsetZ: -0.008, squareness: 0.3 },
+              { y: 0.368, rx: 0.136, rz: 0.148, offsetZ: -0.012, squareness: 0.3 },
+            ],
+            10,
+          ),
+        ),
+        capMat,
+      );
       headPivot.add(crown);
-      const band = new THREE.Mesh(this.box(0.245, 0.024, 0.255), visorMat);
-      band.position.set(0, 0.282, 0);
+      const band = new THREE.Mesh(
+        this.getCachedGeo('polcap_band', () =>
+          createLoftedGeometry(
+            [
+              { y: 0.268, rx: 0.12, rz: 0.128, squareness: 0.28 },
+              { y: 0.296, rx: 0.122, rz: 0.13, squareness: 0.28 },
+            ],
+            10,
+          ),
+        ),
+        visorMat,
+      );
       headPivot.add(band);
-      const visor = new THREE.Mesh(this.box(0.23, 0.022, 0.11), visorMat);
-      visor.position.set(0, 0.278, -0.155);
-      visor.rotation.x = 0.14;
+      const visor = new THREE.Mesh(
+        this.getCachedGeo('cap_curved_brim', () => {
+          const g = new THREE.CylinderGeometry(0.116, 0.126, 0.016, 10, 1, false, Math.PI * 0.65, Math.PI * 0.7);
+          g.scale(0.95, 1, 1.38);
+          return g;
+        }),
+        visorMat,
+      );
+      visor.position.set(0, 0.272, -0.055);
+      visor.rotation.x = 0.16;
       headPivot.add(visor);
-      const badge = new THREE.Mesh(this.box(0.048, 0.05, 0.022), capGold);
-      badge.position.set(0, 0.325, -0.148);
+      const badge = new THREE.Mesh(
+        this.getCachedGeo('cap_badge', () => new THREE.CylinderGeometry(0.022, 0.018, 0.014, 6)),
+        capGold,
+      );
+      badge.rotation.x = Math.PI * 0.5;
+      badge.position.set(0, 0.328, -0.142);
       headPivot.add(badge);
     } else if (hatStyle === 'cap_forward' || hatStyle === 'cap_backward') {
       const dir = hatStyle === 'cap_forward' ? -1 : 1;
@@ -1655,7 +1874,7 @@ export class CharacterLibrary {
         this.getCachedGeo(`capdome:${hp.crownH}:${hp.browRx.toFixed(3)}`, () =>
           createLoftedGeometry(
             [
-              { y: 0.27, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, offsetZ: 0.0, squareness: 0.28 },
+              { y: 0.27, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, offsetZ: 0.0, squareness: 0.26 },
               { y: 0.318, rx: hp.browRx * 1.08, rz: hp.browRz * 1.08, offsetZ: 0.0, squareness: 0.24 },
               { y: hp.crownH + 0.042, rx: hp.browRx * 0.72, rz: hp.browRz * 0.74, offsetZ: 0.0, squareness: 0.18 },
             ],
@@ -1666,11 +1885,25 @@ export class CharacterLibrary {
       );
       dome.castShadow = true;
       headPivot.add(dome);
-      const frontPatch = new THREE.Mesh(this.box(0.078, 0.044, 0.018), hatAccent);
-      frontPatch.position.set(0, 0.322, dir * (hp.browRz * 1.11));
+      const button = new THREE.Mesh(
+        this.getCachedGeo('capbtn', () => new THREE.CylinderGeometry(0.012, 0.012, 0.01, 8)),
+        hatAccent,
+      );
+      button.position.set(0, hp.crownH + 0.045, 0);
+      headPivot.add(button);
+      const frontPatch = new THREE.Mesh(this.box(0.046, 0.024, 0.012), hatAccent);
+      frontPatch.position.set(0, 0.312, dir * (hp.browRz * 1.07));
       headPivot.add(frontPatch);
-      const brim = new THREE.Mesh(this.box(0.215, 0.02, 0.115), hatAccent);
-      brim.position.set(0, 0.28, dir * (hp.browRz + 0.044));
+      const brim = new THREE.Mesh(
+        this.getCachedGeo(`capbrim:${hp.browRx.toFixed(3)}`, () => {
+          const g = new THREE.CylinderGeometry(hp.browRx * 0.96, hp.browRx * 1.05, 0.014, 10, 1, false, Math.PI * 0.65, Math.PI * 0.7);
+          g.scale(0.95, 1, 1.32);
+          return g;
+        }),
+        hatAccent,
+      );
+      brim.position.set(0, 0.274, dir * 0.046);
+      brim.rotation.y = dir === -1 ? 0 : Math.PI;
       brim.rotation.x = dir * -0.1;
       headPivot.add(brim);
     } else if (hatStyle === 'beanie') {
@@ -1679,18 +1912,59 @@ export class CharacterLibrary {
         hatMat,
       );
       headPivot.add(dome);
-      const cuff = new THREE.Mesh(this.box(hp.browRx * 2.2, 0.048, hp.browRz * 2.16), hatAccent);
-      cuff.position.set(0, 0.286, 0);
+      const cuff = new THREE.Mesh(
+        this.getCachedGeo(`beaniecuff:${hp.browRx.toFixed(3)}`, () =>
+          createLoftedGeometry(
+            [
+              { y: 0.262, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, squareness: 0.24 },
+              { y: 0.304, rx: hp.browRx * 1.11, rz: hp.browRz * 1.11, squareness: 0.24 },
+            ],
+            10,
+          ),
+        ),
+        hatAccent,
+      );
       headPivot.add(cuff);
     } else if (hatStyle === 'fedora') {
-      const brim = new THREE.Mesh(this.box(0.32, 0.02, 0.35), hatMat);
-      brim.position.set(0, 0.295, -0.005);
+      const brim = new THREE.Mesh(
+        this.getCachedGeo('fedbrim', () =>
+          createLoftedGeometry(
+            [
+              { y: 0.285, rx: 0.165, rz: 0.18, squareness: 0.2 },
+              { y: 0.302, rx: 0.162, rz: 0.175, squareness: 0.2 },
+            ],
+            12,
+          ),
+        ),
+        hatMat,
+      );
       headPivot.add(brim);
-      const crown = new THREE.Mesh(this.box(0.205, 0.095, 0.235), hatMat);
-      crown.position.set(0, 0.345, 0);
+      const crown = new THREE.Mesh(
+        this.getCachedGeo('fedcrown', () =>
+          createLoftedGeometry(
+            [
+              { y: 0.295, rx: 0.108, rz: 0.122, squareness: 0.32 },
+              { y: 0.345, rx: 0.098, rz: 0.114, squareness: 0.3 },
+              { y: 0.388, rx: 0.086, rz: 0.102, squareness: 0.28 },
+            ],
+            10,
+          ),
+        ),
+        hatMat,
+      );
       headPivot.add(crown);
-      const ribbon = new THREE.Mesh(this.box(0.212, 0.024, 0.242), hatAccent);
-      ribbon.position.set(0, 0.312, 0);
+      const ribbon = new THREE.Mesh(
+        this.getCachedGeo('fedrib', () =>
+          createLoftedGeometry(
+            [
+              { y: 0.302, rx: 0.111, rz: 0.125, squareness: 0.32 },
+              { y: 0.324, rx: 0.108, rz: 0.122, squareness: 0.32 },
+            ],
+            10,
+          ),
+        ),
+        hatAccent,
+      );
       headPivot.add(ribbon);
     }
   }
@@ -1702,37 +1976,45 @@ export class CharacterLibrary {
     hp: HeadProfile,
   ): THREE.Mesh {
     const frameMat = this.colorMat(style === 'rave_shades' ? 0xf2f4f8 : 0x1a1c22, 0.3, 0.7);
-    const tintOpacity = style === 'reading' ? 0.18 : style === 'rave_shades' ? 0.42 : style === 'aviators' ? 0.48 : 0.65;
+    const tintOpacity = style === 'reading' ? 0.16 : style === 'rave_shades' ? 0.32 : style === 'aviators' ? 0.28 : 0.56;
     const lensMat = this.glassMat(lensColor, tintOpacity);
-    const zPos = -hp.browRz - 0.015;
-    const yPos = 0.21;
+    const zPos = -hp.cheekRz - 0.012;
+    const yPos = 0.201;
 
-    const bridge = new THREE.Mesh(this.box(0.045, 0.012, 0.014), frameMat);
-    bridge.position.set(0, yPos + 0.008, zPos);
+    const bridge = new THREE.Mesh(this.box(0.028, 0.006, 0.008), frameMat);
+    bridge.position.set(0, yPos + 0.004, zPos);
     headPivot.add(bridge);
 
-    const lensW = style === 'rave_shades' ? 0.088 : 0.072;
-    const lensH = style === 'aviators' ? 0.048 : style === 'reading' ? 0.032 : 0.04;
+    const lensW = style === 'rave_shades' ? 0.076 : 0.062;
+    const lensH = style === 'aviators' ? 0.038 : style === 'reading' ? 0.026 : 0.032;
+    const lensCenterOffset = 0.046;
     for (const s of [-1, 1]) {
-      const lx = s * 0.056;
-      const topRim = new THREE.Mesh(this.box(lensW + 0.008, 0.01, 0.014), frameMat);
-      topRim.position.set(lx, yPos + lensH * 0.5 + 0.003, zPos);
+      const lx = s * lensCenterOffset;
+      const topRim = new THREE.Mesh(this.box(lensW + 0.004, 0.0055, 0.009), frameMat);
+      topRim.position.set(lx, yPos + lensH * 0.5 + 0.002, zPos);
       headPivot.add(topRim);
 
-      const templeArm = new THREE.Mesh(this.box(0.01, 0.01, hp.browRz * 1.1), frameMat);
-      templeArm.position.set(s * (hp.cheekRx + 0.006), yPos + 0.004, zPos + hp.browRz * 0.55);
+      const outerEdgeX = s * (lensCenterOffset + lensW * 0.5);
+      const templeEndX = s * (hp.cheekRx * 0.96);
+      const midX = (outerEdgeX + templeEndX) * 0.5;
+      const dx = templeEndX - outerEdgeX;
+      const dz = hp.cheekRz + 0.018;
+      const armLen = Math.hypot(dx, dz);
+      const templeArm = new THREE.Mesh(this.box(0.006, 0.006, armLen), frameMat);
+      templeArm.position.set(midX, yPos + 0.003, zPos + dz * 0.5);
+      templeArm.rotation.y = Math.atan2(dx, dz);
       headPivot.add(templeArm);
     }
 
-    const lensGeo = this.getCachedGeo(`lenses:${style}:${hp.browRz.toFixed(3)}`, () => {
-      const gL = new THREE.BoxGeometry(lensW, lensH, 0.012);
-      gL.translate(-0.056, yPos, zPos);
-      const gR = new THREE.BoxGeometry(lensW, lensH, 0.012);
-      gR.translate(0.056, yPos, zPos);
+    const lensGeo = this.getCachedGeo(`lenses:${style}:${hp.cheekRz.toFixed(3)}`, () => {
+      const gL = new THREE.BoxGeometry(lensW, lensH, 0.008);
+      gL.translate(-lensCenterOffset, yPos, zPos);
+      const gR = new THREE.BoxGeometry(lensW, lensH, 0.008);
+      gR.translate(lensCenterOffset, yPos, zPos);
       const merged = mergeGeometries([gL, gR], false);
       gL.dispose();
       gR.dispose();
-      return merged ?? new THREE.BoxGeometry(0.18, lensH, 0.012);
+      return merged ?? new THREE.BoxGeometry(0.15, lensH, 0.008);
     });
     const lensesMesh = new THREE.Mesh(lensGeo, lensMat);
     lensesMesh.name = 'glasses-lenses';
@@ -1856,7 +2138,7 @@ export class CharacterLibrary {
     const kneeR = bp.calfR * (shortsMode ? 1.02 : 1.12);
 
     const thigh = new THREE.Mesh(
-      this.getLimbGeo('thigh', legTopR * 1.06, legTopR * 0.96, kneeR, 0.4, -0.01, bottomStyle === 'trousers' ? 0.32 : 0.22),
+      this.getLimbGeo('thigh', legTopR * 0.9, legTopR * 0.98, kneeR, 0.4, -0.01, bottomStyle === 'trousers' ? 0.32 : 0.22),
       pantsMat,
     );
     hipPivot.add(thigh);
@@ -1872,8 +2154,10 @@ export class CharacterLibrary {
     }
 
     if (shortsMode) {
-      const hem = new THREE.Mesh(this.box(kneeR * 2.15, 0.035, kneeR * 2.15), pantsTrimMat);
-      hem.position.set(0, -0.355, 0);
+      const hem = new THREE.Mesh(
+        this.getLimbGeo('shem', kneeR * 1.05, kneeR * 1.06, kneeR * 1.04, 0.04, -0.34, 0.22),
+        pantsTrimMat,
+      );
       hipPivot.add(hem);
     }
 

@@ -13,6 +13,7 @@ export class PauseMenu {
   private timeSelect: HTMLSelectElement;
   private perfHudInput: HTMLInputElement;
   private resumeBtn: HTMLButtonElement;
+  private showcaseBtn: HTMLButtonElement;
   private respawnBtn: HTMLButtonElement;
   private resetStoryBtn: HTMLButtonElement;
   private missionSummaryEl: HTMLElement;
@@ -24,6 +25,7 @@ export class PauseMenu {
     settings: SettingsManager,
     callbacks: {
       onResume: () => void;
+      onOpenShowcase?: () => void;
       onRespawn: () => void;
       onResetStory?: () => void;
       getMissionSummary?: () => string;
@@ -43,6 +45,7 @@ export class PauseMenu {
     this.timeSelect = this.requireEl('setting-time-of-day') as HTMLSelectElement;
     this.perfHudInput = this.requireEl('setting-perf-hud') as HTMLInputElement;
     this.resumeBtn = this.requireEl('btn-resume') as HTMLButtonElement;
+    this.showcaseBtn = this.requireEl('btn-character-showcase') as HTMLButtonElement;
     this.respawnBtn = this.requireEl('btn-respawn') as HTMLButtonElement;
     this.resetStoryBtn = this.requireEl('btn-reset-save') as HTMLButtonElement;
     this.missionSummaryEl = this.requireEl('pause-mission-summary');
@@ -89,6 +92,11 @@ export class PauseMenu {
     this.resumeBtn.addEventListener('click', () => {
       callbacks.onInteractionSound?.();
       callbacks.onResume();
+    });
+
+    this.showcaseBtn.addEventListener('click', () => {
+      callbacks.onInteractionSound?.();
+      callbacks.onOpenShowcase?.();
     });
 
     this.respawnBtn.addEventListener('click', () => {

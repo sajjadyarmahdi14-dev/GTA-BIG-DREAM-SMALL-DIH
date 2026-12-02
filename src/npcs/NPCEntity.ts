@@ -566,10 +566,10 @@ export class NPCEntity {
       const p = 1 - this.punchAnimTimer / 0.28;
       const thrust = Math.sin(p * Math.PI);
       m.hips.rotation.set(0, 0.14 * thrust, 0);
-      m.torsoPivot.rotation.set(0.18 * thrust, -0.48 * thrust, 0);
-      m.rightArmPivot.rotation.set(-1.72 * thrust, 0, -0.1);
+      m.torsoPivot.rotation.set(-0.16 * thrust, -0.48 * thrust, 0);
+      m.rightArmPivot.rotation.set(1.68 * thrust, 0, 0.12);
       m.rightForearmPivot.rotation.set(0.18, 0, 0);
-      m.leftArmPivot.rotation.set(-0.58, 0, 0.16);
+      m.leftArmPivot.rotation.set(0.54, 0, -0.16);
       m.leftForearmPivot.rotation.set(0.95, 0, 0);
       return;
     }
@@ -587,7 +587,7 @@ export class NPCEntity {
 
       m.hips.position.y = 0.88 + Math.abs(Math.cos(this.walkPhase)) * (isRun ? 0.052 : 0.028);
       m.hips.rotation.set(0, -s * (isRun ? 0.07 : 0.04), s * 0.02);
-      m.torsoPivot.rotation.set(isRun ? 0.2 : 0.065, s * (isRun ? 0.14 : 0.06), 0);
+      m.torsoPivot.rotation.set(isRun ? -0.18 : -0.05, s * (isRun ? 0.14 : 0.06), 0);
       m.headPivot.rotation.set(-m.torsoPivot.rotation.x * 0.55, -s * 0.03, 0);
 
       m.leftLegPivot.rotation.set(s * amp, 0, 0);
@@ -597,8 +597,8 @@ export class NPCEntity {
 
       // Keep Amir's cigarette arm slightly cooler even while walking
       const rightSwingScale = this.spec.specialId === 'amir' ? 0.42 : 0.85;
-      m.leftArmPivot.rotation.set(-s * amp * 0.85, 0, 0.05);
-      m.rightArmPivot.rotation.set(s * amp * rightSwingScale, 0, -0.05);
+      m.leftArmPivot.rotation.set(-s * amp * 0.85, 0, -0.07);
+      m.rightArmPivot.rotation.set(s * amp * rightSwingScale, 0, 0.07);
       m.leftForearmPivot.rotation.set(isRun ? 0.94 : 0.34, 0, 0);
       m.rightForearmPivot.rotation.set(
         this.spec.specialId === 'amir' ? 0.82 : isRun ? 0.94 : 0.34,
@@ -621,20 +621,20 @@ export class NPCEntity {
       const g = Math.sin(t * 4.2);
       if (this.spec.specialId === 'sajjad') {
         m.setExpression('happy');
-        m.torsoPivot.rotation.set(-0.04, g * 0.08, 0);
-        m.headPivot.rotation.set(0.05, Math.cos(t * 1.9) * 0.1, 0);
-        m.leftArmPivot.rotation.set(-0.42, 0, 0.48);
-        m.rightArmPivot.rotation.set(-0.62 - g * 0.14, 0, -0.78);
+        m.torsoPivot.rotation.set(0.04, g * 0.08, 0);
+        m.headPivot.rotation.set(-0.04, Math.cos(t * 1.9) * 0.1, 0);
+        m.leftArmPivot.rotation.set(0.32, 0, -0.42);
+        m.rightArmPivot.rotation.set(0.45 + g * 0.14, 0, 0.68);
         m.leftForearmPivot.rotation.set(1.18, 0, 0);
         m.rightForearmPivot.rotation.set(1.38 - g * 0.14, 0, 0);
         return;
       }
       if (this.spec.specialId === 'mersad') {
         m.setExpression(Math.sin(t * 1.2) > 0.25 ? 'happy' : 'confused');
-        m.torsoPivot.rotation.set(0.04, g * 0.14, Math.cos(t * 2.5) * 0.04);
+        m.torsoPivot.rotation.set(-0.03, g * 0.14, Math.cos(t * 2.5) * 0.04);
         m.headPivot.rotation.set(Math.sin(t * 3.4) * 0.08, Math.cos(t * 2.7) * 0.14, 0);
-        m.leftArmPivot.rotation.set(-0.55 + g * 0.28, 0, 0.24);
-        m.rightArmPivot.rotation.set(-0.65 - g * 0.3, 0, -0.24);
+        m.leftArmPivot.rotation.set(0.42 + g * 0.24, 0, -0.22);
+        m.rightArmPivot.rotation.set(0.48 - g * 0.24, 0, 0.22);
         m.leftForearmPivot.rotation.set(0.92 + g * 0.22, 0, 0);
         m.rightForearmPivot.rotation.set(0.98 - g * 0.22, 0, 0);
         return;
@@ -644,17 +644,17 @@ export class NPCEntity {
         m.hips.rotation.y = -0.06;
         m.torsoPivot.rotation.set(0.02, 0.08 + g * 0.05, 0);
         m.headPivot.rotation.set(Math.sin(t * 2.4) * 0.04, Math.cos(t * 1.7) * 0.09, 0);
-        m.leftArmPivot.rotation.set(-0.38 + g * 0.16, 0, 0.1);
+        m.leftArmPivot.rotation.set(0.32 + g * 0.16, 0, -0.1);
         m.leftForearmPivot.rotation.set(0.84 + g * 0.15, 0, 0);
-        m.rightArmPivot.rotation.set(-0.28, 0, -0.08);
+        m.rightArmPivot.rotation.set(0.24, 0, 0.09);
         m.rightForearmPivot.rotation.set(0.76, 0, 0);
         return;
       }
       m.setExpression(this.memory.attackedByPlayer || this.memory.witnessedTrouble ? 'confused' : 'happy');
-      m.torsoPivot.rotation.set(0.03, g * 0.08, 0);
+      m.torsoPivot.rotation.set(-0.02, g * 0.08, 0);
       m.headPivot.rotation.set(Math.sin(t * 3.1) * 0.06, Math.cos(t * 2.2) * 0.08, 0);
-      m.leftArmPivot.rotation.set(-0.35 + g * 0.16, 0, 0.08);
-      m.rightArmPivot.rotation.set(-0.42 - g * 0.18, 0, -0.08);
+      m.leftArmPivot.rotation.set(0.28 + g * 0.16, 0, -0.09);
+      m.rightArmPivot.rotation.set(0.32 - g * 0.18, 0, 0.09);
       m.leftForearmPivot.rotation.set(0.75 + g * 0.15, 0, 0);
       m.rightForearmPivot.rotation.set(0.85 - g * 0.15, 0, 0);
       return;
@@ -664,10 +664,10 @@ export class NPCEntity {
       const tough = this.spec.personality === 'bold' || this.spec.personality === 'street' || this.spec.personality === 'gym';
       m.setExpression(tough ? 'angry' : 'confused');
       const g = Math.sin(t * 6.0);
-      m.torsoPivot.rotation.set(tough ? 0.06 : -0.03, g * 0.09, 0);
-      m.headPivot.rotation.set(0.04, Math.cos(t * 4.0) * 0.18, 0);
-      m.leftArmPivot.rotation.set(-0.62, 0, 0.25);
-      m.rightArmPivot.rotation.set(tough ? -0.95 + g * 0.2 : -0.62, 0, -0.25);
+      m.torsoPivot.rotation.set(tough ? -0.05 : 0.03, g * 0.09, 0);
+      m.headPivot.rotation.set(-0.04, Math.cos(t * 4.0) * 0.18, 0);
+      m.leftArmPivot.rotation.set(0.55, 0, -0.24);
+      m.rightArmPivot.rotation.set(tough ? 0.85 + g * 0.2 : 0.55, 0, 0.24);
       m.leftForearmPivot.rotation.set(0.95, 0, 0);
       m.rightForearmPivot.rotation.set(0.95, 0, 0);
       return;
@@ -677,36 +677,36 @@ export class NPCEntity {
       // Constant overconfident bodybuilder flexing cycles with mirror bicep check!
       const poseCycle = Math.floor((t * 0.34) % 3);
       if (poseCycle === 0) {
-        // Front double-bicep pose
+        // Front double-bicep pose: forearms curled up toward ears!
         m.setExpression('angry');
         m.hips.rotation.y = 0.04;
-        m.torsoPivot.rotation.set(-0.09, Math.sin(t * 1.6) * 0.06, 0);
-        m.headPivot.rotation.set(0.07, Math.sin(t * 1.1) * 0.14, 0);
-        m.leftArmPivot.rotation.set(-0.35, 0, 1.38);
-        m.rightArmPivot.rotation.set(-0.35, 0, -1.38);
-        m.leftForearmPivot.rotation.set(1.58, 0, -0.35);
-        m.rightForearmPivot.rotation.set(1.58, 0, 0.35);
+        m.torsoPivot.rotation.set(0.06, Math.sin(t * 1.6) * 0.06, 0);
+        m.headPivot.rotation.set(-0.05, Math.sin(t * 1.1) * 0.14, 0);
+        m.leftArmPivot.rotation.set(0.24, 0, -1.42);
+        m.rightArmPivot.rotation.set(0.24, 0, 1.42);
+        m.leftForearmPivot.rotation.set(0.26, 0, -1.72);
+        m.rightForearmPivot.rotation.set(0.26, 0, 1.72);
       } else if (poseCycle === 1) {
         // Side-chest / lats spread bounce
         m.setExpression('happy');
         const breath = 0.045 * Math.sin(t * 3.5);
         m.hips.rotation.y = -0.08;
-        m.torsoPivot.rotation.set(-0.07, 0.3, 0);
-        m.headPivot.rotation.set(0.03, -0.28, 0);
-        m.leftArmPivot.rotation.set(-0.62 + breath, 0, 0.56);
-        m.rightArmPivot.rotation.set(-0.78 - breath, 0, -0.56);
-        m.leftForearmPivot.rotation.set(1.26, 0, 0);
-        m.rightForearmPivot.rotation.set(1.44, 0, 0);
+        m.torsoPivot.rotation.set(0.05, 0.3, 0);
+        m.headPivot.rotation.set(-0.03, -0.28, 0);
+        m.leftArmPivot.rotation.set(0.45 + breath, 0, -0.52);
+        m.rightArmPivot.rotation.set(0.62 - breath, 0, 0.52);
+        m.leftForearmPivot.rotation.set(1.26, 0, -0.35);
+        m.rightForearmPivot.rotation.set(1.44, 0, 0.35);
       } else {
         // One-arm flex while admiring his own right bicep!
         m.setExpression('happy');
         m.hips.rotation.y = 0.1;
-        m.torsoPivot.rotation.set(-0.06, -0.22, 0);
-        m.headPivot.rotation.set(0.08, -0.46, -0.06);
-        m.leftArmPivot.rotation.set(0.08, 0, 0.24);
-        m.rightArmPivot.rotation.set(-0.58, 0, -1.44);
+        m.torsoPivot.rotation.set(0.05, -0.22, 0);
+        m.headPivot.rotation.set(-0.06, -0.46, 0.06);
+        m.leftArmPivot.rotation.set(-0.08, 0, -0.22);
+        m.rightArmPivot.rotation.set(0.26, 0, 1.44);
         m.leftForearmPivot.rotation.set(0.32, 0, 0);
-        m.rightForearmPivot.rotation.set(1.68 + Math.sin(t * 5) * 0.08, 0, 0.25);
+        m.rightForearmPivot.rotation.set(0.28, 0, 1.72 + Math.sin(t * 5) * 0.08);
       }
       return;
     }
@@ -717,11 +717,11 @@ export class NPCEntity {
       const puffing = smokePhase < 0.34 ? Math.sin((smokePhase / 0.34) * Math.PI) : 0;
       m.setExpression(puffing > 0.35 ? 'neutral' : 'happy');
       m.hips.rotation.y = -0.08;
-      m.torsoPivot.rotation.set(0.025, 0.06 + Math.sin(t * 0.9) * 0.04, 0);
-      m.headPivot.rotation.set(-0.05 * puffing, Math.sin(t * 0.7) * 0.15, 0);
-      m.leftArmPivot.rotation.set(0.1, 0, 0.08);
+      m.torsoPivot.rotation.set(0.02, 0.06 + Math.sin(t * 0.9) * 0.04, 0);
+      m.headPivot.rotation.set(0.04 * puffing, Math.sin(t * 0.7) * 0.15, 0);
+      m.leftArmPivot.rotation.set(-0.08, 0, -0.08);
       m.leftForearmPivot.rotation.set(0.32, 0, 0);
-      m.rightArmPivot.rotation.set(-0.24 - puffing * 0.92, 0, -0.06);
+      m.rightArmPivot.rotation.set(0.24 + puffing * 0.72, 0, 0.08);
       m.rightForearmPivot.rotation.set(0.58 + puffing * 1.15, 0, 0);
       return;
     }
@@ -732,10 +732,10 @@ export class NPCEntity {
       const lookCycle = Math.sin(t * 1.1);
       m.setExpression(lookCycle > 0.35 ? 'confused' : 'happy');
       m.hips.position.y = 0.88 + Math.abs(beat) * 0.024;
-      m.torsoPivot.rotation.set(0.035, beat * 0.1, Math.cos(t * 2.2) * 0.035);
+      m.torsoPivot.rotation.set(-0.02, beat * 0.1, Math.cos(t * 2.2) * 0.035);
       m.headPivot.rotation.set(beat * 0.07, Math.sin(t * 1.9) * 0.32, Math.cos(t * 1.4) * 0.06);
-      m.leftArmPivot.rotation.set(-0.2 + beat * 0.15, 0, 0.14);
-      m.rightArmPivot.rotation.set(-0.26 - beat * 0.16, 0, -0.14);
+      m.leftArmPivot.rotation.set(0.18 + beat * 0.15, 0, -0.14);
+      m.rightArmPivot.rotation.set(0.24 - beat * 0.16, 0, 0.14);
       m.leftForearmPivot.rotation.set(0.62, 0, 0);
       m.rightForearmPivot.rotation.set(0.66, 0, 0);
       return;
@@ -744,10 +744,10 @@ export class NPCEntity {
     // Generic natural adult pedestrian idle breathing + relaxed look-around
     const lookAngle = Math.sin(t * 0.72) * 0.14 + Math.sin(t * 0.31) * 0.08;
     m.setExpression(this.spec.role === 'police' ? 'angry' : 'neutral');
-    m.torsoPivot.rotation.set(0.02 + Math.sin(t * 1.8) * 0.01, Math.sin(t * 0.65) * 0.04, 0);
+    m.torsoPivot.rotation.set(0.01 + Math.sin(t * 1.8) * 0.01, Math.sin(t * 0.65) * 0.04, 0);
     m.headPivot.rotation.set(Math.sin(t * 0.5) * 0.03, lookAngle, 0);
-    m.leftArmPivot.rotation.set(0.05, 0, 0.05);
-    m.rightArmPivot.rotation.set(-0.05, 0, -0.05);
+    m.leftArmPivot.rotation.set(-0.05, 0, -0.07);
+    m.rightArmPivot.rotation.set(0.05, 0, 0.07);
     m.leftForearmPivot.rotation.set(0.2, 0, 0);
     m.rightForearmPivot.rotation.set(0.22, 0, 0);
   }
@@ -755,15 +755,15 @@ export class NPCEntity {
   private applySeatedPose(): void {
     const m = this.mesh;
     m.hips.position.y = 0.24;
-    m.torsoPivot.rotation.set(0.04, 0, 0);
+    m.torsoPivot.rotation.set(-0.04, 0, 0);
     m.headPivot.rotation.set(0, Math.sin(performance.now() * 0.0012 + this.idleSeed) * 0.1, 0);
     // Seated thighs forward (-Z), shins bent down
-    m.leftLegPivot.rotation.set(-1.38, 0, 0);
-    m.rightLegPivot.rotation.set(-1.38, 0, 0);
-    m.leftShinPivot.rotation.set(1.32, 0, 0);
-    m.rightShinPivot.rotation.set(1.32, 0, 0);
-    m.leftArmPivot.rotation.set(-0.45, 0, 0.1);
-    m.rightArmPivot.rotation.set(-0.45, 0, -0.1);
+    m.leftLegPivot.rotation.set(1.38, 0, 0);
+    m.rightLegPivot.rotation.set(1.38, 0, 0);
+    m.leftShinPivot.rotation.set(-1.32, 0, 0);
+    m.rightShinPivot.rotation.set(-1.32, 0, 0);
+    m.leftArmPivot.rotation.set(0.45, 0, -0.1);
+    m.rightArmPivot.rotation.set(0.45, 0, 0.1);
     m.leftForearmPivot.rotation.set(0.75, 0, 0);
     m.rightForearmPivot.rotation.set(0.75, 0, 0);
   }

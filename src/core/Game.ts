@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { AudioSystem } from '../audio/AudioSystem.ts';
 import { VehicleAudio } from '../audio/VehicleAudio.ts';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera.ts';
+import { CharacterShowcase, type ShowcaseViewMode } from '../characters/CharacterShowcase.ts';
 import { NPCManager } from '../npcs/NPCManager.ts';
 import { CompanionManager } from '../npcs/CompanionManager.ts';
 import type { NPCEntity } from '../npcs/NPCEntity.ts';
 import { getPedestrianDialogueTurn, getSpecialDialogueTurn } from '../npcs/NPCDialogueData.ts';
-import type { DialogueChoice, DialogueTurn, NPCBehaviorState } from '../npcs/NPCTypes.ts';
+import type { DialogueChoice, DialogueTurn, FacialExpression, NPCBehaviorState } from '../npcs/NPCTypes.ts';
 import { MissionManager } from '../missions/MissionManager.ts';
 import { STORY_MISSIONS } from '../missions/MissionRegistry.ts';
 import type { MissionDecisionPrompt, MissionDialogueLine } from '../missions/MissionTypes.ts';
@@ -64,6 +65,7 @@ export class Game {
   private mobileControls!: MobileControls;
   private pauseMenu!: PauseMenu;
   private perfOverlay = new PerfOverlay();
+  private characterShowcase!: CharacterShowcase;
 
   private activeDialogueNpc: NPCEntity | null = null;
   private dialoguePrevState: NPCBehaviorState = 'Idle';
@@ -168,6 +170,7 @@ export class Game {
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.cameraController = new ThirdPersonCamera(aspect);
     this.cameraController.reset(blueprint.spawnPoint.yaw, 0.26);
+    this.characterShowcase = new CharacterShowcase(this.scene, aspect, () => this.handleShowcaseClosed());
 
     this.hud = new HUD(
       blueprint,
@@ -303,6 +306,7 @@ export class Game {
     this.mobileControls = new MobileControls(this.input);
     this.pauseMenu = new PauseMenu(this.settingsManager, {
       onResume: () => this.setPaused(false),
+      onOpenShowcase: () => this.openShowcase(0, 'full_body'),
       onRespawn: () => {
         this.closeDialogue();
         this.missionUI.closeIntro();
@@ -334,7 +338,13 @@ export class Game {
     });
 
     this.input.setCallbacks({
-      onPauseToggle: () => this.setPaused(!this.paused),
+      onPauseToggle: () => {
+        if (this.characterShowcase.isOpen()) {
+          this.characterShowcase.close();
+          return;
+        }
+        this.setPaused(!this.paused);
+      },
       onPerfToggle: () => {
         const next = !this.settingsManager.get().showPerfHud;
         this.settingsManager.update({ showPerfHud: next });
@@ -360,6 +370,9 @@ export class Game {
 
     onProgress(100, 'Ready');
     this.hud.show();
+    if (new URLSearchParams(window.location.search).get('showcase') === '1') {
+      this.openShowcase(0, 'lineup_cast');
+    }
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
   }
@@ -420,7 +433,34 @@ export class Game {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
+  public openShowcase(
+    index = 0,
+    view: ShowcaseViewMode = 'full_body',
+    expr: FacialExpression = 'neutral',
+    yawOffset = 0.2,
+  ): void {
+    if (this.activeDialogueNpc) this.closeDialogue();
+    this.paused = true;
+    this.input.setPaused(true);
+    this.pauseMenu.setVisible(false);
+    this.mobileControls.setPaused(true);
+    this.hud.hide();
+    this.characterShowcase.open(index, view, expr, yawOffset);
+  }
+
+  private handleShowcaseClosed(): void {
+    this.hud.show();
+    this.paused = false;
+    this.input.setPaused(false);
+    this.mobileControls.setPaused(false);
+    this.pauseMenu.setVisible(false);
+  }
+
   public setPaused(paused: boolean): void {
+    if (this.characterShowcase.isOpen()) {
+      this.characterShowcase.close();
+      return;
+    }
     if (this.paused === paused) return;
     this.paused = paused;
     if (paused && this.activeDialogueNpc) {
@@ -441,6 +481,7 @@ export class Game {
     );
     this.renderer.setSize(w, h, false);
     this.cameraController?.setAspect(w / h);
+    this.characterShowcase?.setAspect(w / h);
     this.mobileControls?.updateOrientation();
   };
 
@@ -786,6 +827,16 @@ export class Game {
     }
 
     const settings = this.settingsManager.get();
+
+    if (this.characterShowcase.isOpen()) {
+      this.characterShowcase.update(dt);
+      const showcaseCam = this.characterShowcase.getCamera();
+      this.skyDome.mesh.position.copy(showcaseCam.position);
+      this.renderer.render(this.scene, showcaseCam);
+      this.lastFrameMs = this.lastFrameMs * 0.85 + Math.min(250, Math.max(0.1, rawDt * 1000)) * 0.15;
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
 
     if (!this.paused) {
       this.timeOfDay.update(
@@ -1321,6 +1372,27 @@ export class Game {
         this.cameraController.reset(yaw, pitch);
         this.cameraController.adjustZoom(zoomOffset);
       },
+      openShowcase: (
+        index = 0,
+        view: ShowcaseViewMode = 'full_body',
+        expr: FacialExpression = 'neutral',
+        yawOffset = 0.2,
+      ) => {
+        this.openShowcase(index, view, expr, yawOffset);
+      },
+      closeShowcase: () => {
+        this.characterShowcase.close();
+      },
+      setShowcaseState: (opts: {
+        index?: number;
+        view?: ShowcaseViewMode;
+        expression?: FacialExpression;
+        yawOffset?: number;
+        animate?: boolean;
+      }) => {
+        this.characterShowcase.setState(opts);
+      },
+      getShowcaseState: () => this.characterShowcase.getSnapshot(),
       setTimeOfDay: (mode: TimeOfDayMode, hours?: number) => {
         this.settingsManager.update({ timeOfDay: mode });
         this.timeOfDay.setMode(mode);
@@ -1357,6 +1429,7 @@ export class Game {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('pagehide', this.handlePageHide);
     this.input.dispose();
+    this.characterShowcase?.close();
     this.dialogueUI?.dispose();
     this.missionUI?.dispose();
     this.missionManager?.dispose(this.scene);

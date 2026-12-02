@@ -1636,3 +1636,89 @@ body.touch-layout.touch-landscape .mission-intro-desc {
   45% { transform: scale(1.16); color: #8dff95; }
   100% { transform: scale(1); color: #62c76b; }
 }
+
+/* Phase 6: Non-intrusive In-Game Character Showcase Gallery */
+.showcase-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 52;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 20px;
+}
+
+.showcase-header,
+.showcase-controls {
+  pointer-events: auto;
+  background: rgba(14, 17, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: #f4f1ea;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.showcase-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.showcase-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #f2a93b;
+}
+
+.showcase-title {
+  margin: 2px 0;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.showcase-meta {
+  font-size: 12px;
+  color: #c7cedb;
+}
+
+.showcase-close-btn {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.showcase-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.showcase-btn-group {
+  display: flex;
+  gap: 4px;
+}
+
+.showcase-btn-group button {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #232936;
+  color: #ebedf2;
+  cursor: pointer;
+}
+
+.showcase-btn-group button.is-active {
+  background: #f2a93b;
+  color: #16110a;
+  border-color: #f2a93b;
+}
+
