@@ -1,4 +1,4 @@
-import type { GameSettings, QualityTier, TouchControlsMode } from './Types.ts';
+import type { GameSettings, QualityTier, TimeOfDayMode, TouchControlsMode } from './Types.ts';
 
 const STORAGE_KEY = 'gta_bdsd_settings_v1';
 
@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   invertY: false,
   quality: detectDefaultQuality(),
   touchControls: 'auto',
+  timeOfDay: 'auto',
   showPerfHud: false,
 };
 
@@ -30,6 +31,10 @@ function isValidQuality(val: unknown): val is QualityTier {
 
 function isValidTouchMode(val: unknown): val is TouchControlsMode {
   return val === 'auto' || val === 'on' || val === 'off';
+}
+
+function isValidTimeOfDayMode(val: unknown): val is TimeOfDayMode {
+  return val === 'auto' || val === 'day' || val === 'evening' || val === 'night';
 }
 
 export class SettingsManager {
@@ -64,6 +69,9 @@ export class SettingsManager {
         touchControls: isValidTouchMode(parsed.touchControls)
           ? parsed.touchControls
           : DEFAULT_SETTINGS.touchControls,
+        timeOfDay: isValidTimeOfDayMode(parsed.timeOfDay)
+          ? parsed.timeOfDay
+          : DEFAULT_SETTINGS.timeOfDay,
         showPerfHud:
           typeof parsed.showPerfHud === 'boolean'
             ? parsed.showPerfHud

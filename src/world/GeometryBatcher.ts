@@ -33,9 +33,9 @@ function toNormalizedNonIndexed(
 ): THREE.BufferGeometry {
   const base = source.index ? source.toNonIndexed() : source.clone();
   base.applyMatrix4(matrix);
-  // Keep attributes uniform across heterogeneous primitives (Box, Cylinder, Cone, Dodecahedron, Plane)
+  // Keep core geometry attributes uniform across heterogeneous primitives (preserve existing vertex colors)
   for (const attrName of Object.keys(base.attributes)) {
-    if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+    if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv' && attrName !== 'color') {
       base.deleteAttribute(attrName);
     }
   }
@@ -244,8 +244,9 @@ export function batchOpaquePivotToVertexColors(
     if (!(child instanceof THREE.Mesh) || !(child.geometry instanceof THREE.BufferGeometry)) continue;
     const mat = Array.isArray(child.material) ? child.material[0] : child.material;
     if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
-    // Skip patterned textures, emissives, transparents, or high-metalness specular parts if any
-    if (mat.map || mat.transparent || mat.emissiveIntensity > 0.05) continue;
+    // Skip patterned textures, transparents, or actually-emitting materials (default Three.js emissiveIntensity=1 with black emissive is NOT emissive)
+    const isEmissive = mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0.05;
+    if (mat.map || mat.transparent || isEmissive) continue;
 
     relMatrix.multiplyMatrices(invPivot, child.matrixWorld);
     const nonIdx = toNormalizedNonIndexed(child.geometry, relMatrix);

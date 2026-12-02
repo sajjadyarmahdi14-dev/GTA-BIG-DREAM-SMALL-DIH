@@ -18,6 +18,7 @@ const PARKED_SPAWNS: VehicleSpawnSpec[] = [
 
   // Downtown North curb & Civic Arcade
   { id: 'parked-sports-downtown', kind: 'sports', x: 14, y: ROAD_TOP_Y, z: -38.6, yaw: Math.PI / 2, color: 0xe6a327 },
+  { id: 'parked-sedan-pacific', kind: 'sedan', x: 56, y: ROAD_TOP_Y, z: -38.6, yaw: Math.PI / 2, color: 0x4b6e58 },
   { id: 'parked-sedan-civic', kind: 'sedan', x: 38.6, y: ROAD_TOP_Y, z: 14, yaw: Math.PI, color: 0x7a3342 },
 
   // Southport Industrial & Commerce
@@ -35,6 +36,37 @@ const PARKED_SPAWNS: VehicleSpawnSpec[] = [
   // Harborview Auto Lot (128, -128)
   { id: 'parked-sports-harbor', kind: 'sports', x: 122, y: SIDEWALK_TOP_Y, z: -122, yaw: -Math.PI / 4, color: 0xd44b3e },
   { id: 'parked-suv-harbor', kind: 'suv', x: 136, y: SIDEWALK_TOP_Y, z: -122, yaw: Math.PI / 4, color: 0xdad6cc },
+
+  // Phase 5 Expanded Districts: Downtown Core
+  { id: 'parked-taxi-downtown-spire', kind: 'taxi', x: -25.4, y: ROAD_TOP_Y, z: -192, yaw: Math.PI, color: 0xe8b523 },
+  { id: 'parked-sports-downtown-spire', kind: 'sports', x: 25.4, y: ROAD_TOP_Y, z: -182, yaw: 0, color: 0xc2cad4 },
+  { id: 'parked-sedan-downtown-n', kind: 'sedan', x: -38.6, y: ROAD_TOP_Y, z: -128, yaw: Math.PI, color: 0x3b4859 },
+
+  // Commercial: Jelly Mall & Auto Show
+  { id: 'parked-sedan-mall', kind: 'sedan', x: 186, y: ROAD_TOP_Y, z: -38.6, yaw: Math.PI / 2, color: 0x2b7280 },
+  { id: 'parked-taxi-mall', kind: 'taxi', x: 204, y: ROAD_TOP_Y, z: -38.6, yaw: -Math.PI / 2, color: 0xe8b523 },
+  { id: 'parked-sports-automall', kind: 'sports', x: 186, y: SIDEWALK_TOP_Y + 0.04, z: -179, yaw: Math.PI / 4, color: 0xe33b2e },
+  { id: 'parked-suv-automall', kind: 'suv', x: 202, y: SIDEWALK_TOP_Y + 0.04, z: -179, yaw: -Math.PI / 4, color: 0x2d3845 },
+
+  // Nightlife: Neon Quarter & Club Mirage
+  { id: 'parked-taxi-mirage', kind: 'taxi', x: 186, y: ROAD_TOP_Y, z: 153.4, yaw: -Math.PI / 2, color: 0xe8b523 },
+  { id: 'parked-sports-mirage', kind: 'sports', x: 200, y: ROAD_TOP_Y, z: 153.4, yaw: -Math.PI / 2, color: 0xb83078 },
+  { id: 'parked-sedan-neon', kind: 'sedan', x: 250, y: ROAD_TOP_Y, z: 89.4, yaw: Math.PI / 2, color: 0x222630 },
+
+  // Industrial: Southport Warehouses & Construction Site
+  { id: 'parked-truck-construction', kind: 'truck', x: -134, y: ROAD_TOP_Y, z: 217.4, yaw: -Math.PI / 2, color: 0xc97324 },
+  { id: 'parked-truck-freight', kind: 'truck', x: -192, y: ROAD_TOP_Y, z: 153.4, yaw: Math.PI / 2, color: 0x325878 },
+  { id: 'parked-pickup-depot', kind: 'pickup', x: -153.4, y: ROAD_TOP_Y, z: 128, yaw: Math.PI, color: 0x5b646e },
+  { id: 'parked-truck-westind', kind: 'truck', x: -256, y: ROAD_TOP_Y, z: 89.4, yaw: -Math.PI / 2, color: 0x7d3a30 },
+
+  // Oakwood Residential, Parks & Sunbelt Suburbs
+  { id: 'parked-sedan-oakwood', kind: 'sedan', x: -192, y: ROAD_TOP_Y, z: -89.4, yaw: Math.PI / 2, color: 0x4b7085 },
+  { id: 'parked-suv-oakwood', kind: 'suv', x: -217.4, y: ROAD_TOP_Y, z: -128, yaw: Math.PI, color: 0x50664a },
+  { id: 'parked-taxi-emeraldpark', kind: 'taxi', x: -89.4, y: ROAD_TOP_Y, z: -256, yaw: 0, color: 0xe8b523 },
+  { id: 'parked-sedan-southbay', kind: 'sedan', x: 28, y: ROAD_TOP_Y, z: 217.4, yaw: -Math.PI / 2, color: 0x78503c },
+  { id: 'parked-suv-suburb-n', kind: 'suv', x: 0, y: ROAD_TOP_Y, z: -345.4, yaw: Math.PI / 2, color: 0x3e596e },
+  { id: 'parked-sedan-suburb-s', kind: 'sedan', x: 128, y: ROAD_TOP_Y, z: 345.4, yaw: -Math.PI / 2, color: 0xa64438 },
+  { id: 'parked-pickup-suburb-e', kind: 'pickup', x: 345.4, y: ROAD_TOP_Y, z: -128, yaw: 0, color: 0x5b6e49 },
 ];
 
 export interface NearbyVehiclePrompt {
@@ -220,6 +252,10 @@ export class VehicleManager {
     }
   }
 
+  public getHeadlightMaterial(): THREE.MeshStandardMaterial {
+    return this.meshBuilder.getHeadlightMaterial();
+  }
+
   public updateVisibility(px: number, pz: number): void {
     for (const v of this.vehicles) {
       if (v === this.activeVehicle) {
@@ -228,7 +264,7 @@ export class VehicleManager {
       }
       const dx = v.x - px;
       const dz = v.z - pz;
-      v.mesh.root.visible = dx * dx + dz * dz < 145 * 145;
+      v.mesh.root.visible = dx * dx + dz * dz < 128 * 128;
     }
   }
 

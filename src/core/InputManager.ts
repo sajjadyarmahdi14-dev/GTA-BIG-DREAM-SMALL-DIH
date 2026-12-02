@@ -169,7 +169,7 @@ export class InputManager {
     if (e.code === 'Escape') {
       e.preventDefault();
       if (e.repeat) return;
-      if (this.dialogueOpen) return;
+      if (this.dialogueOpen && !this.paused) return;
       if (performance.now() - this.lastPointerLockExitMs < 80) return;
       this.triggerPause();
       return;

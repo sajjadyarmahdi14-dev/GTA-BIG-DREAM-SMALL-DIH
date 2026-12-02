@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
-import { WORLD_HALF_EXTENT } from '../world/WorldMapData.ts';
+import type { DistrictKind } from '../core/Types.ts';
+import { WORLD_HALF_EXTENT, getDistrictKindAt } from '../world/WorldMapData.ts';
 import type { BuiltNPCMesh } from './NPCAppearance.ts';
 import { createDefaultMemory } from './NPCDialogueData.ts';
-import type { CharacterMemory, NPCBehaviorState, NPCSpawnSpec } from './NPCTypes.ts';
+import type { CharacterMemory, NPCAppearanceConfig, NPCBehaviorState, NPCSpawnSpec } from './NPCTypes.ts';
 
 export const NPC_CAPSULE_RADIUS = 0.3;
 export const NPC_CAPSULE_HALF_HEIGHT = 0.56;
@@ -21,7 +22,8 @@ function lerpAngle(current: number, target: number, factor: number): number {
 
 export class NPCEntity {
   public readonly spec: NPCSpawnSpec;
-  public readonly mesh: BuiltNPCMesh;
+  public mesh: BuiltNPCMesh;
+  public currentDistrict: DistrictKind;
   public readonly body: RAPIER.RigidBody;
   public readonly collider: RAPIER.Collider;
   public readonly memory: CharacterMemory = createDefaultMemory();
@@ -67,6 +69,7 @@ export class NPCEntity {
   constructor(spec: NPCSpawnSpec, mesh: BuiltNPCMesh, physics: PhysicsWorld, scene: THREE.Scene) {
     this.spec = spec;
     this.mesh = mesh;
+    this.currentDistrict = getDistrictKindAt(spec.x, spec.z);
     this.maxHealth = spec.maxHealth;
     this.health = spec.maxHealth;
 
@@ -134,6 +137,57 @@ export class NPCEntity {
     this.targetX = THREE.MathUtils.clamp(this.spec.homeX + Math.cos(angle) * dist, -bound, bound);
     this.targetZ = THREE.MathUtils.clamp(this.spec.homeZ + Math.sin(angle) * dist, -bound, bound);
     this.stateTimer = 4.5 + Math.random() * 5.5;
+  }
+
+  public relocateToAnchor(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    patrolRadius: number,
+    idlePreferred: boolean,
+  ): void {
+    this.x = x;
+    this.groundY = y;
+    this.y = y + NPC_BOTTOM_OFFSET;
+    this.z = z;
+    this.yaw = yaw;
+    this.vx = 0;
+    this.vz = 0;
+    this.vy = 0;
+    this.spec.homeX = x;
+    this.spec.homeZ = z;
+    this.spec.patrolRadius = patrolRadius;
+    this.lastCheckX = x;
+    this.lastCheckZ = z;
+    this.stuckTimer = 0;
+    this.barkText = null;
+    this.barkTimer = 0;
+    this.currentDistrict = getDistrictKindAt(x, z);
+    this.body.setTranslation({ x: this.x, y: this.y, z: this.z }, true);
+    if (idlePreferred) {
+      this.state = 'Idle';
+      this.targetX = x;
+      this.targetZ = z;
+      this.stateTimer = 5.5 + Math.random() * 5.5;
+    } else {
+      this.state = 'Wandering';
+      this.pickNewWanderTarget();
+    }
+    this.syncVisualPosition();
+  }
+
+  public replaceVisualMesh(newMesh: BuiltNPCMesh, appearance: NPCAppearanceConfig, scene: THREE.Scene): void {
+    const wasVisible = this.mesh.root.visible;
+    scene.remove(this.mesh.root);
+    this.mesh.dispose();
+    this.spec.appearance = appearance;
+    this.spec.name = appearance.name;
+    this.mesh = newMesh;
+    this.mesh.root.visible = wasVisible;
+    this.mesh.root.scale.setScalar(appearance.heightScale);
+    this.syncVisualPosition();
+    scene.add(this.mesh.root);
   }
 
   public takeDamage(
@@ -471,6 +525,10 @@ export class NPCEntity {
     }
   }
 
+  public updateVisualLod(distToPlayer: number): void {
+    this.mesh.setDetailLod(distToPlayer);
+  }
+
   public updateVisualAnimation(dt: number, horizSpeed: number): void {
     if (this.barkTimer > 0) {
       this.barkTimer = Math.max(0, this.barkTimer - dt);
@@ -479,49 +537,58 @@ export class NPCEntity {
     if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     if (this.punchAnimTimer > 0) this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
 
+    const m = this.mesh;
+
     if (this.state === 'RidingVehicle') {
+      m.setExpression('neutral');
       this.applySeatedPose();
       return;
     }
 
     if (this.state === 'Incapacitated') {
+      m.setExpression('surprised');
       this.mesh.root.position.set(this.x, this.groundY + 0.16, this.z);
       this.mesh.root.rotation.set(-Math.PI * 0.48, this.yaw, 0);
-      this.mesh.leftArmPivot.rotation.set(0, 0, -0.4);
-      this.mesh.rightArmPivot.rotation.set(0, 0, 0.4);
+      m.leftArmPivot.rotation.set(0, 0, -0.4);
+      m.rightArmPivot.rotation.set(0, 0, 0.4);
       return;
     }
 
     // Keep cigarette ember pulsing subtly for Amir
-    if (this.mesh.cigaretteSmokeTip) {
+    if (m.cigaretteSmokeTip) {
       const pulse = 0.8 + 0.35 * Math.sin(performance.now() * 0.008 + this.idleSeed);
-      this.mesh.cigaretteSmokeTip.scale.setScalar(pulse);
+      m.cigaretteSmokeTip.scale.setScalar(pulse);
     }
-
-    const m = this.mesh;
 
     // Punch override
     if (this.punchAnimTimer > 0) {
+      m.setExpression('angry');
       const p = 1 - this.punchAnimTimer / 0.28;
       const thrust = Math.sin(p * Math.PI);
-      m.torsoPivot.rotation.set(0.16 * thrust, -0.45 * thrust, 0);
-      m.rightArmPivot.rotation.set(-1.68 * thrust, 0, -0.1);
-      m.rightForearmPivot.rotation.set(0.15, 0, 0);
-      m.leftArmPivot.rotation.set(-0.55, 0, 0.15);
-      m.leftForearmPivot.rotation.set(0.85, 0, 0);
+      m.hips.rotation.set(0, 0.14 * thrust, 0);
+      m.torsoPivot.rotation.set(0.18 * thrust, -0.48 * thrust, 0);
+      m.rightArmPivot.rotation.set(-1.72 * thrust, 0, -0.1);
+      m.rightForearmPivot.rotation.set(0.18, 0, 0);
+      m.leftArmPivot.rotation.set(-0.58, 0, 0.16);
+      m.leftForearmPivot.rotation.set(0.95, 0, 0);
       return;
     }
 
     if (horizSpeed > 0.35) {
       const isRun = horizSpeed > 3.6;
+      if (this.state === 'Fleeing') m.setExpression('surprised');
+      else if (this.state === 'Combat') m.setExpression('angry');
+      else m.setExpression('neutral');
+
       const strideFreq = isRun ? 10.6 : 7.4;
       const amp = isRun ? 0.78 : 0.48;
       this.walkPhase += dt * strideFreq * (horizSpeed / (isRun ? 6.5 : 2.6));
       const s = Math.sin(this.walkPhase);
 
-      m.hips.position.y = 0.88 + Math.abs(Math.cos(this.walkPhase)) * (isRun ? 0.05 : 0.025);
-      m.torsoPivot.rotation.set(isRun ? 0.18 : 0.06, s * (isRun ? 0.12 : 0.05), 0);
-      m.headPivot.rotation.set(-m.torsoPivot.rotation.x * 0.5, 0, 0);
+      m.hips.position.y = 0.88 + Math.abs(Math.cos(this.walkPhase)) * (isRun ? 0.052 : 0.028);
+      m.hips.rotation.set(0, -s * (isRun ? 0.07 : 0.04), s * 0.02);
+      m.torsoPivot.rotation.set(isRun ? 0.2 : 0.065, s * (isRun ? 0.14 : 0.06), 0);
+      m.headPivot.rotation.set(-m.torsoPivot.rotation.x * 0.55, -s * 0.03, 0);
 
       m.leftLegPivot.rotation.set(s * amp, 0, 0);
       m.rightLegPivot.rotation.set(-s * amp, 0, 0);
@@ -529,28 +596,61 @@ export class NPCEntity {
       m.rightShinPivot.rotation.set(Math.min(0, -Math.max(0, s) * 0.85 - 0.06), 0, 0);
 
       // Keep Amir's cigarette arm slightly cooler even while walking
-      const rightSwingScale = this.spec.specialId === 'amir' ? 0.45 : 0.85;
-      m.leftArmPivot.rotation.set(-s * amp * 0.85, 0, 0);
-      m.rightArmPivot.rotation.set(s * amp * rightSwingScale, 0, 0);
-      m.leftForearmPivot.rotation.set(isRun ? 0.92 : 0.34, 0, 0);
+      const rightSwingScale = this.spec.specialId === 'amir' ? 0.42 : 0.85;
+      m.leftArmPivot.rotation.set(-s * amp * 0.85, 0, 0.05);
+      m.rightArmPivot.rotation.set(s * amp * rightSwingScale, 0, -0.05);
+      m.leftForearmPivot.rotation.set(isRun ? 0.94 : 0.34, 0, 0);
       m.rightForearmPivot.rotation.set(
-        this.spec.specialId === 'amir' ? 0.78 : isRun ? 0.92 : 0.34,
+        this.spec.specialId === 'amir' ? 0.82 : isRun ? 0.94 : 0.34,
         0,
         0,
       );
       return;
     }
 
-    // Idle / Special Character Signature Poses
+    // Idle / Reacting / Talking / Signature Character Body Language
     const t = performance.now() * 0.001 + this.idleSeed;
     m.hips.position.y = THREE.MathUtils.lerp(m.hips.position.y, 0.88 + Math.sin(t * 2) * 0.01, dt * 10);
+    m.hips.rotation.set(0, THREE.MathUtils.lerp(m.hips.rotation.y, 0, dt * 8), THREE.MathUtils.lerp(m.hips.rotation.z, 0, dt * 8));
     m.leftLegPivot.rotation.set(0.04, 0, 0);
     m.rightLegPivot.rotation.set(-0.04, 0, 0);
     m.leftShinPivot.rotation.set(-0.04, 0, 0);
     m.rightShinPivot.rotation.set(-0.04, 0, 0);
 
     if (this.state === 'Talking') {
-      const g = Math.sin(t * 4.4);
+      const g = Math.sin(t * 4.2);
+      if (this.spec.specialId === 'sajjad') {
+        m.setExpression('happy');
+        m.torsoPivot.rotation.set(-0.04, g * 0.08, 0);
+        m.headPivot.rotation.set(0.05, Math.cos(t * 1.9) * 0.1, 0);
+        m.leftArmPivot.rotation.set(-0.42, 0, 0.48);
+        m.rightArmPivot.rotation.set(-0.62 - g * 0.14, 0, -0.78);
+        m.leftForearmPivot.rotation.set(1.18, 0, 0);
+        m.rightForearmPivot.rotation.set(1.38 - g * 0.14, 0, 0);
+        return;
+      }
+      if (this.spec.specialId === 'mersad') {
+        m.setExpression(Math.sin(t * 1.2) > 0.25 ? 'happy' : 'confused');
+        m.torsoPivot.rotation.set(0.04, g * 0.14, Math.cos(t * 2.5) * 0.04);
+        m.headPivot.rotation.set(Math.sin(t * 3.4) * 0.08, Math.cos(t * 2.7) * 0.14, 0);
+        m.leftArmPivot.rotation.set(-0.55 + g * 0.28, 0, 0.24);
+        m.rightArmPivot.rotation.set(-0.65 - g * 0.3, 0, -0.24);
+        m.leftForearmPivot.rotation.set(0.92 + g * 0.22, 0, 0);
+        m.rightForearmPivot.rotation.set(0.98 - g * 0.22, 0, 0);
+        return;
+      }
+      if (this.spec.specialId === 'amir') {
+        m.setExpression('neutral');
+        m.hips.rotation.y = -0.06;
+        m.torsoPivot.rotation.set(0.02, 0.08 + g * 0.05, 0);
+        m.headPivot.rotation.set(Math.sin(t * 2.4) * 0.04, Math.cos(t * 1.7) * 0.09, 0);
+        m.leftArmPivot.rotation.set(-0.38 + g * 0.16, 0, 0.1);
+        m.leftForearmPivot.rotation.set(0.84 + g * 0.15, 0, 0);
+        m.rightArmPivot.rotation.set(-0.28, 0, -0.08);
+        m.rightForearmPivot.rotation.set(0.76, 0, 0);
+        return;
+      }
+      m.setExpression(this.memory.attackedByPlayer || this.memory.witnessedTrouble ? 'confused' : 'happy');
       m.torsoPivot.rotation.set(0.03, g * 0.08, 0);
       m.headPivot.rotation.set(Math.sin(t * 3.1) * 0.06, Math.cos(t * 2.2) * 0.08, 0);
       m.leftArmPivot.rotation.set(-0.35 + g * 0.16, 0, 0.08);
@@ -560,34 +660,53 @@ export class NPCEntity {
       return;
     }
 
+    if (this.state === 'Reacting') {
+      const tough = this.spec.personality === 'bold' || this.spec.personality === 'street' || this.spec.personality === 'gym';
+      m.setExpression(tough ? 'angry' : 'confused');
+      const g = Math.sin(t * 6.0);
+      m.torsoPivot.rotation.set(tough ? 0.06 : -0.03, g * 0.09, 0);
+      m.headPivot.rotation.set(0.04, Math.cos(t * 4.0) * 0.18, 0);
+      m.leftArmPivot.rotation.set(-0.62, 0, 0.25);
+      m.rightArmPivot.rotation.set(tough ? -0.95 + g * 0.2 : -0.62, 0, -0.25);
+      m.leftForearmPivot.rotation.set(0.95, 0, 0);
+      m.rightForearmPivot.rotation.set(0.95, 0, 0);
+      return;
+    }
+
     if (this.spec.specialId === 'sajjad') {
-      // Constant overconfident bodybuilder flexing cycles!
-      const poseCycle = Math.floor((t * 0.32) % 3);
+      // Constant overconfident bodybuilder flexing cycles with mirror bicep check!
+      const poseCycle = Math.floor((t * 0.34) % 3);
       if (poseCycle === 0) {
         // Front double-bicep pose
-        m.torsoPivot.rotation.set(-0.08, Math.sin(t * 1.6) * 0.06, 0);
-        m.headPivot.rotation.set(0.06, Math.sin(t * 1.1) * 0.12, 0);
+        m.setExpression('angry');
+        m.hips.rotation.y = 0.04;
+        m.torsoPivot.rotation.set(-0.09, Math.sin(t * 1.6) * 0.06, 0);
+        m.headPivot.rotation.set(0.07, Math.sin(t * 1.1) * 0.14, 0);
         m.leftArmPivot.rotation.set(-0.35, 0, 1.38);
         m.rightArmPivot.rotation.set(-0.35, 0, -1.38);
-        m.leftForearmPivot.rotation.set(1.55, 0, -0.35);
-        m.rightForearmPivot.rotation.set(1.55, 0, 0.35);
+        m.leftForearmPivot.rotation.set(1.58, 0, -0.35);
+        m.rightForearmPivot.rotation.set(1.58, 0, 0.35);
       } else if (poseCycle === 1) {
         // Side-chest / lats spread bounce
-        const breath = 0.04 * Math.sin(t * 3.5);
-        m.torsoPivot.rotation.set(-0.06, 0.28, 0);
-        m.headPivot.rotation.set(0.02, -0.25, 0);
-        m.leftArmPivot.rotation.set(-0.6 + breath, 0, 0.55);
-        m.rightArmPivot.rotation.set(-0.75 - breath, 0, -0.55);
-        m.leftForearmPivot.rotation.set(1.25, 0, 0);
-        m.rightForearmPivot.rotation.set(1.4, 0, 0);
+        m.setExpression('happy');
+        const breath = 0.045 * Math.sin(t * 3.5);
+        m.hips.rotation.y = -0.08;
+        m.torsoPivot.rotation.set(-0.07, 0.3, 0);
+        m.headPivot.rotation.set(0.03, -0.28, 0);
+        m.leftArmPivot.rotation.set(-0.62 + breath, 0, 0.56);
+        m.rightArmPivot.rotation.set(-0.78 - breath, 0, -0.56);
+        m.leftForearmPivot.rotation.set(1.26, 0, 0);
+        m.rightForearmPivot.rotation.set(1.44, 0, 0);
       } else {
-        // One-arm flex + swagger bounce
-        m.torsoPivot.rotation.set(-0.05, -0.18, 0);
-        m.headPivot.rotation.set(0.03, 0.16, 0);
-        m.leftArmPivot.rotation.set(0.05, 0, 0.24);
-        m.rightArmPivot.rotation.set(-0.55, 0, -1.42);
+        // One-arm flex while admiring his own right bicep!
+        m.setExpression('happy');
+        m.hips.rotation.y = 0.1;
+        m.torsoPivot.rotation.set(-0.06, -0.22, 0);
+        m.headPivot.rotation.set(0.08, -0.46, -0.06);
+        m.leftArmPivot.rotation.set(0.08, 0, 0.24);
+        m.rightArmPivot.rotation.set(-0.58, 0, -1.44);
         m.leftForearmPivot.rotation.set(0.32, 0, 0);
-        m.rightForearmPivot.rotation.set(1.65 + Math.sin(t * 5) * 0.08, 0, 0.25);
+        m.rightForearmPivot.rotation.set(1.68 + Math.sin(t * 5) * 0.08, 0, 0.25);
       }
       return;
     }
@@ -596,35 +715,41 @@ export class NPCEntity {
       // Relaxed 2006 street swagger + periodic drag from cigarette
       const smokePhase = (t * 0.24) % 1;
       const puffing = smokePhase < 0.34 ? Math.sin((smokePhase / 0.34) * Math.PI) : 0;
-      m.torsoPivot.rotation.set(0.02, -0.06 + Math.sin(t * 0.9) * 0.04, 0);
-      m.headPivot.rotation.set(-0.04 * puffing, Math.sin(t * 0.7) * 0.14, 0);
-      m.leftArmPivot.rotation.set(0.08, 0, 0.08);
-      m.leftForearmPivot.rotation.set(0.28, 0, 0);
-      m.rightArmPivot.rotation.set(-0.22 - puffing * 0.92, 0, -0.06);
-      m.rightForearmPivot.rotation.set(0.55 + puffing * 1.15, 0, 0);
+      m.setExpression(puffing > 0.35 ? 'neutral' : 'happy');
+      m.hips.rotation.y = -0.08;
+      m.torsoPivot.rotation.set(0.025, 0.06 + Math.sin(t * 0.9) * 0.04, 0);
+      m.headPivot.rotation.set(-0.05 * puffing, Math.sin(t * 0.7) * 0.15, 0);
+      m.leftArmPivot.rotation.set(0.1, 0, 0.08);
+      m.leftForearmPivot.rotation.set(0.32, 0, 0);
+      m.rightArmPivot.rotation.set(-0.24 - puffing * 0.92, 0, -0.06);
+      m.rightForearmPivot.rotation.set(0.58 + puffing * 1.15, 0, 0);
       return;
     }
 
     if (this.spec.specialId === 'mersad') {
-      // Restless club-kid energy, bopping + looking around excitedly
+      // Restless club-kid energy, bopping + disoriented double-takes
       const beat = Math.sin(t * 4.4);
-      m.hips.position.y = 0.88 + Math.abs(beat) * 0.022;
-      m.torsoPivot.rotation.set(0.03, beat * 0.09, Math.cos(t * 2.2) * 0.03);
-      m.headPivot.rotation.set(beat * 0.07, Math.sin(t * 1.8) * 0.28, 0);
-      m.leftArmPivot.rotation.set(-0.18 + beat * 0.12, 0, 0.12);
-      m.rightArmPivot.rotation.set(-0.22 - beat * 0.14, 0, -0.12);
-      m.leftForearmPivot.rotation.set(0.58, 0, 0);
-      m.rightForearmPivot.rotation.set(0.62, 0, 0);
+      const lookCycle = Math.sin(t * 1.1);
+      m.setExpression(lookCycle > 0.35 ? 'confused' : 'happy');
+      m.hips.position.y = 0.88 + Math.abs(beat) * 0.024;
+      m.torsoPivot.rotation.set(0.035, beat * 0.1, Math.cos(t * 2.2) * 0.035);
+      m.headPivot.rotation.set(beat * 0.07, Math.sin(t * 1.9) * 0.32, Math.cos(t * 1.4) * 0.06);
+      m.leftArmPivot.rotation.set(-0.2 + beat * 0.15, 0, 0.14);
+      m.rightArmPivot.rotation.set(-0.26 - beat * 0.16, 0, -0.14);
+      m.leftForearmPivot.rotation.set(0.62, 0, 0);
+      m.rightForearmPivot.rotation.set(0.66, 0, 0);
       return;
     }
 
-    // Generic varied pedestrian idle
-    m.torsoPivot.rotation.set(0.02, Math.sin(t * 0.7) * 0.03, 0);
-    m.headPivot.rotation.set(0, Math.sin(t * 0.9) * 0.16, 0);
-    m.leftArmPivot.rotation.set(0.04, 0, 0.04);
-    m.rightArmPivot.rotation.set(-0.04, 0, -0.04);
-    m.leftForearmPivot.rotation.set(0.18, 0, 0);
-    m.rightForearmPivot.rotation.set(0.18, 0, 0);
+    // Generic natural adult pedestrian idle breathing + relaxed look-around
+    const lookAngle = Math.sin(t * 0.72) * 0.14 + Math.sin(t * 0.31) * 0.08;
+    m.setExpression(this.spec.role === 'police' ? 'angry' : 'neutral');
+    m.torsoPivot.rotation.set(0.02 + Math.sin(t * 1.8) * 0.01, Math.sin(t * 0.65) * 0.04, 0);
+    m.headPivot.rotation.set(Math.sin(t * 0.5) * 0.03, lookAngle, 0);
+    m.leftArmPivot.rotation.set(0.05, 0, 0.05);
+    m.rightArmPivot.rotation.set(-0.05, 0, -0.05);
+    m.leftForearmPivot.rotation.set(0.2, 0, 0);
+    m.rightForearmPivot.rotation.set(0.22, 0, 0);
   }
 
   private applySeatedPose(): void {

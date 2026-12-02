@@ -1,190 +1,54 @@
 import * as THREE from 'three';
+import { CharacterLibrary, type RigBuildResult } from '../characters/CharacterGeometryLib.ts';
 import type { MovementState } from '../core/Types.ts';
-import { batchOpaquePivotToVertexColors } from '../world/GeometryBatcher.ts';
+import type { NPCAppearanceConfig } from '../npcs/NPCTypes.ts';
+
+const PLAYER_VISUAL_SPEC: NPCAppearanceConfig = {
+  id: 'player',
+  name: 'Player',
+  role: 'pedestrian',
+  personality: 'street',
+  heightScale: 1.01,
+  bulkScale: 1.0,
+  shoulderScale: 1.06,
+  bodyBuild: 'athletic',
+  faceShape: 'angular',
+  noseShape: 'sharp',
+  facialHair: 'stubble',
+  ageAppearance: 'young',
+  irisTone: 'hazel',
+  hairStyle: 'fade_short',
+  hatStyle: 'none',
+  topStyle: 'jacket_open',
+  bottomStyle: 'jeans',
+  shoeStyle: 'high_tops',
+  glassesStyle: 'aviators',
+  skinColor: 0xc98c63,
+  hairColor: 0x1e1a18,
+  shirtColor: 0xebe6db,
+  jacketColor: 0x284e3c,
+  pantsColor: 0x263b5c,
+  shoeColor: 0xe6e4de,
+  accentColor: 0x356950,
+  beltColor: 0x201814,
+  shadesColor: 0x182028,
+  hasShades: true,
+  hasChain: true,
+  hasWatch: true,
+};
 
 export class PlayerCharacter {
-  public readonly root = new THREE.Group();
+  public readonly root: THREE.Group;
 
-  private hips = new THREE.Group();
-  private torsoPivot = new THREE.Group();
-  private headPivot = new THREE.Group();
-  private leftArmPivot = new THREE.Group();
-  private rightArmPivot = new THREE.Group();
-  private leftForearmPivot = new THREE.Group();
-  private rightForearmPivot = new THREE.Group();
-  private leftLegPivot = new THREE.Group();
-  private rightLegPivot = new THREE.Group();
-  private leftShinPivot = new THREE.Group();
-  private rightShinPivot = new THREE.Group();
-
+  private lib = new CharacterLibrary();
+  private rig: RigBuildResult;
   private walkPhase = 0;
   private landSquash = 0;
   private punchTimer = 0;
-  private materials: THREE.Material[] = [];
-  private geometries: THREE.BufferGeometry[] = [];
 
   constructor() {
-    this.buildCharacter();
-  }
-
-  private mat(color: number, roughness = 0.78, metalness = 0.05): THREE.MeshStandardMaterial {
-    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
-    this.materials.push(m);
-    return m;
-  }
-
-  private geo<T extends THREE.BufferGeometry>(g: T): T {
-    this.geometries.push(g);
-    return g;
-  }
-
-  private buildCharacter(): void {
-    const skinMat = this.mat(0xc98c63, 0.72);
-    const hairMat = this.mat(0x1f1a18, 0.9);
-    const shadesMat = this.mat(0x121418, 0.25, 0.45);
-    const jacketMat = this.mat(0x284e3c, 0.82); // Classic olive-emerald street jacket
-    const shirtMat = this.mat(0xebe6db, 0.88);
-    const denimMat = this.mat(0x283c5c, 0.85);
-    const shoeMat = this.mat(0xe6e4de, 0.65);
-    const soleMat = this.mat(0x1b1d22, 0.9);
-
-    // Local y=0 is bottom of feet; hip pivot sits at y=0.88
-    this.hips.position.set(0, 0.88, 0);
-    this.root.add(this.hips);
-
-    // Pelvis block
-    const pelvis = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.38, 0.16, 0.24)), denimMat);
-    pelvis.position.set(0, 0.02, 0);
-    pelvis.castShadow = true;
-    this.hips.add(pelvis);
-
-    // Torso pivot sits slightly above pelvis
-    this.torsoPivot.position.set(0, 0.08, 0);
-    this.hips.add(this.torsoPivot);
-
-    // Inner white shirt front
-    const shirt = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.36, 0.46, 0.23)), shirtMat);
-    shirt.position.set(0, 0.25, -0.01);
-    shirt.castShadow = true;
-    this.torsoPivot.add(shirt);
-
-    // Jacket panels (sides & back, leaving center chest strip open)
-    const jacketBack = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.42, 0.48, 0.15)), jacketMat);
-    jacketBack.position.set(0, 0.25, 0.06);
-    jacketBack.castShadow = true;
-    this.torsoPivot.add(jacketBack);
-
-    for (const side of [-1, 1]) {
-      const lapel = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.14, 0.48, 0.14)), jacketMat);
-      lapel.position.set(side * 0.14, 0.25, -0.05);
-      lapel.castShadow = true;
-      this.torsoPivot.add(lapel);
-    }
-
-    // Neck & Head (facing -Z)
-    this.headPivot.position.set(0, 0.5, 0);
-    this.torsoPivot.add(this.headPivot);
-
-    const neck = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(0.065, 0.075, 0.1, 8)), skinMat);
-    neck.position.set(0, 0.04, 0);
-    this.headPivot.add(neck);
-
-    const head = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.24, 0.26, 0.25)), skinMat);
-    head.position.set(0, 0.19, 0);
-    head.castShadow = true;
-    this.headPivot.add(head);
-
-    const hair = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.255, 0.11, 0.265)), hairMat);
-    hair.position.set(0, 0.29, 0.01);
-    hair.castShadow = true;
-    this.headPivot.add(hair);
-
-    // Sunglasses facing -Z so forward orientation is unmistakable
-    const shades = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.21, 0.06, 0.04)), shadesMat);
-    shades.position.set(0, 0.21, -0.125);
-    this.headPivot.add(shades);
-
-    // Arms
-    this.buildArm(this.leftArmPivot, this.leftForearmPivot, -0.26, jacketMat, skinMat);
-    this.buildArm(this.rightArmPivot, this.rightForearmPivot, 0.26, jacketMat, skinMat);
-
-    // Legs
-    this.buildLeg(this.leftLegPivot, this.leftShinPivot, -0.11, denimMat, shoeMat, soleMat);
-    this.buildLeg(this.rightLegPivot, this.rightShinPivot, 0.11, denimMat, shoeMat, soleMat);
-
-    const vtxMat = this.mat(0xffffff, 0.78, 0.08);
-    vtxMat.vertexColors = true;
-    const geos = this.geometries;
-    batchOpaquePivotToVertexColors(this.torsoPivot, vtxMat, { castShadow: true, outMergedGeometries: geos });
-    batchOpaquePivotToVertexColors(this.headPivot, vtxMat, { castShadow: true, outMergedGeometries: geos });
-    batchOpaquePivotToVertexColors(this.leftForearmPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
-    batchOpaquePivotToVertexColors(this.rightForearmPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
-    batchOpaquePivotToVertexColors(this.leftShinPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
-    batchOpaquePivotToVertexColors(this.rightShinPivot, vtxMat, { castShadow: false, outMergedGeometries: geos });
-  }
-
-  private buildArm(
-    shoulderPivot: THREE.Group,
-    forearmPivot: THREE.Group,
-    offsetX: number,
-    sleeveMat: THREE.Material,
-    skinMat: THREE.Material,
-  ): void {
-    shoulderPivot.position.set(offsetX, 0.44, 0);
-    this.torsoPivot.add(shoulderPivot);
-
-    const upperArm = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.115, 0.28, 0.12)), sleeveMat);
-    upperArm.position.set(0, -0.12, 0);
-    upperArm.castShadow = true;
-    shoulderPivot.add(upperArm);
-
-    forearmPivot.position.set(0, -0.25, 0);
-    shoulderPivot.add(forearmPivot);
-
-    const forearm = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.095, 0.25, 0.1)), sleeveMat);
-    forearm.position.set(0, -0.12, 0);
-    forearm.castShadow = true;
-    forearmPivot.add(forearm);
-
-    const hand = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.085, 0.1, 0.09)), skinMat);
-    hand.position.set(0, -0.27, 0);
-    hand.castShadow = true;
-    forearmPivot.add(hand);
-  }
-
-  private buildLeg(
-    hipPivot: THREE.Group,
-    shinPivot: THREE.Group,
-    offsetX: number,
-    pantsMat: THREE.Material,
-    shoeMat: THREE.Material,
-    soleMat: THREE.Material,
-  ): void {
-    hipPivot.position.set(offsetX, -0.02, 0);
-    this.hips.add(hipPivot);
-
-    const thigh = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.15, 0.42, 0.16)), pantsMat);
-    thigh.position.set(0, -0.2, 0);
-    thigh.castShadow = true;
-    hipPivot.add(thigh);
-
-    shinPivot.position.set(0, -0.4, 0);
-    hipPivot.add(shinPivot);
-
-    const shin = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.135, 0.37, 0.145)), pantsMat);
-    shin.position.set(0, -0.18, 0);
-    shin.castShadow = true;
-    shinPivot.add(shin);
-
-    // Sneaker facing -Z
-    const shoe = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.14, 0.08, 0.24)), shoeMat);
-    shoe.position.set(0, -0.4, -0.04);
-    shoe.castShadow = true;
-    shinPivot.add(shoe);
-
-    const sole = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.145, 0.03, 0.25)), soleMat);
-    sole.position.set(0, -0.445, -0.04);
-    shinPivot.add(sole);
+    this.rig = this.lib.buildHumanoidRig(PLAYER_VISUAL_SPEC);
+    this.root = this.rig.root;
   }
 
   public triggerLandSquash(strength: number): void {
@@ -196,7 +60,7 @@ export class PlayerCharacter {
   }
 
   /**
-   * Updates procedural limb animation and returns true on footstep strike frames.
+   * Updates procedural stylized limb animation, posture, facial expression, and footstep frames.
    */
   public update(
     dt: number,
@@ -206,106 +70,111 @@ export class PlayerCharacter {
   ): boolean {
     const prevPhase = this.walkPhase;
     let stepped = false;
+    const r = this.rig;
 
     this.landSquash = Math.max(0, this.landSquash - dt * 1.4);
     this.punchTimer = Math.max(0, this.punchTimer - dt);
 
     if (this.punchTimer > 0) {
+      r.setExpression('angry');
       const s = Math.sin((1 - this.punchTimer / 0.28) * Math.PI);
-      this.hips.position.y = 0.88;
-      this.torsoPivot.rotation.set(0.14 * s, -0.48 * s, 0);
-      this.rightArmPivot.rotation.set(-1.74 * s, 0, -0.1);
-      this.rightForearmPivot.rotation.set(0.18, 0, 0);
-      this.leftArmPivot.rotation.set(-0.55, 0, 0.14);
-      this.leftForearmPivot.rotation.set(0.95, 0, 0);
-      this.leftLegPivot.rotation.set(0.2, 0, 0);
-      this.rightLegPivot.rotation.set(-0.22, 0, 0);
+      r.hips.position.y = 0.88 - 0.02 * s;
+      r.hips.rotation.set(0, 0.16 * s, 0);
+      r.torsoPivot.rotation.set(0.16 * s, -0.52 * s, 0);
+      r.headPivot.rotation.set(-0.08 * s, 0.32 * s, 0);
+      r.rightArmPivot.rotation.set(-1.76 * s, 0.12 * s, -0.08);
+      r.rightForearmPivot.rotation.set(0.2, 0, 0);
+      r.leftArmPivot.rotation.set(-0.62, 0, 0.16);
+      r.leftForearmPivot.rotation.set(1.12, 0, 0);
+      r.leftLegPivot.rotation.set(0.24, 0, 0);
+      r.rightLegPivot.rotation.set(-0.26, 0, 0);
       return false;
     }
 
     if (state === 'AIR') {
-      // Airborne pose
+      r.setExpression(verticalVel < -10 ? 'surprised' : 'neutral');
       const lift = Math.max(-0.35, Math.min(0.45, verticalVel * 0.05));
-      this.torsoPivot.rotation.x = THREE.MathUtils.lerp(this.torsoPivot.rotation.x, 0.12, dt * 10);
-      this.torsoPivot.rotation.y = THREE.MathUtils.lerp(this.torsoPivot.rotation.y, 0, dt * 10);
-      this.hips.position.y = THREE.MathUtils.lerp(this.hips.position.y, 0.88, dt * 10);
+      r.hips.rotation.set(0, THREE.MathUtils.lerp(r.hips.rotation.y, 0, dt * 10), 0);
+      r.torsoPivot.rotation.x = THREE.MathUtils.lerp(r.torsoPivot.rotation.x, 0.12, dt * 10);
+      r.torsoPivot.rotation.y = THREE.MathUtils.lerp(r.torsoPivot.rotation.y, 0, dt * 10);
+      r.hips.position.y = THREE.MathUtils.lerp(r.hips.position.y, 0.88, dt * 10);
 
-      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.45 + lift * 0.4, dt * 10);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, -0.25 + lift * 0.2, dt * 10);
-      this.leftShinPivot.rotation.x = THREE.MathUtils.lerp(this.leftShinPivot.rotation.x, -0.75, dt * 10);
-      this.rightShinPivot.rotation.x = THREE.MathUtils.lerp(this.rightShinPivot.rotation.x, -0.35, dt * 10);
+      r.leftLegPivot.rotation.x = THREE.MathUtils.lerp(r.leftLegPivot.rotation.x, 0.48 + lift * 0.4, dt * 10);
+      r.rightLegPivot.rotation.x = THREE.MathUtils.lerp(r.rightLegPivot.rotation.x, -0.24 + lift * 0.2, dt * 10);
+      r.leftShinPivot.rotation.x = THREE.MathUtils.lerp(r.leftShinPivot.rotation.x, -0.78, dt * 10);
+      r.rightShinPivot.rotation.x = THREE.MathUtils.lerp(r.rightShinPivot.rotation.x, -0.35, dt * 10);
 
-      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, -0.65, dt * 10);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, 0.45, dt * 10);
-      this.leftForearmPivot.rotation.x = THREE.MathUtils.lerp(this.leftForearmPivot.rotation.x, 0.45, dt * 10);
-      this.rightForearmPivot.rotation.x = THREE.MathUtils.lerp(this.rightForearmPivot.rotation.x, 0.35, dt * 10);
+      r.leftArmPivot.rotation.set(THREE.MathUtils.lerp(r.leftArmPivot.rotation.x, -0.65, dt * 10), 0, 0.14);
+      r.rightArmPivot.rotation.set(THREE.MathUtils.lerp(r.rightArmPivot.rotation.x, 0.45, dt * 10), 0, -0.14);
+      r.leftForearmPivot.rotation.x = THREE.MathUtils.lerp(r.leftForearmPivot.rotation.x, 0.48, dt * 10);
+      r.rightForearmPivot.rotation.x = THREE.MathUtils.lerp(r.rightForearmPivot.rotation.x, 0.36, dt * 10);
       return false;
     }
 
     if (horizontalSpeed > 0.35) {
       const isSprint = state === 'SPRINT';
-      const strideFreq = isSprint ? 11.5 : 8.2;
-      const amp = isSprint ? 0.85 : 0.56;
+      r.setExpression(isSprint ? 'angry' : 'neutral');
+      const strideFreq = isSprint ? 11.4 : 8.1;
+      const amp = isSprint ? 0.86 : 0.54;
 
       this.walkPhase += dt * strideFreq * (horizontalSpeed / (isSprint ? 8.8 : 5.0));
       const sinP = Math.sin(this.walkPhase);
 
-      // Footstep detection on phase zero-crossings
       if (Math.floor(prevPhase / Math.PI) !== Math.floor(this.walkPhase / Math.PI)) {
         stepped = true;
       }
 
-      const bob = Math.abs(Math.cos(this.walkPhase)) * (isSprint ? 0.065 : 0.035);
-      this.hips.position.y = 0.88 + bob - this.landSquash * 0.35;
+      const bob = Math.abs(Math.cos(this.walkPhase)) * (isSprint ? 0.068 : 0.036);
+      r.hips.position.y = 0.88 + bob - this.landSquash * 0.35;
+      r.hips.rotation.set(0, -sinP * (isSprint ? 0.08 : 0.045), sinP * 0.025);
 
-      this.torsoPivot.rotation.x = THREE.MathUtils.lerp(
-        this.torsoPivot.rotation.x,
-        isSprint ? 0.24 : 0.09,
-        dt * 12,
-      );
-      this.torsoPivot.rotation.y = sinP * (isSprint ? 0.14 : 0.07);
-      this.headPivot.rotation.x = -this.torsoPivot.rotation.x * 0.6;
+      r.torsoPivot.rotation.x = THREE.MathUtils.lerp(r.torsoPivot.rotation.x, isSprint ? 0.25 : 0.09, dt * 12);
+      r.torsoPivot.rotation.y = sinP * (isSprint ? 0.16 : 0.085);
+      r.headPivot.rotation.set(-r.torsoPivot.rotation.x * 0.65, -sinP * 0.04, 0);
 
-      this.leftLegPivot.rotation.x = sinP * amp;
-      this.rightLegPivot.rotation.x = -sinP * amp;
+      r.leftLegPivot.rotation.set(sinP * amp, 0, 0);
+      r.rightLegPivot.rotation.set(-sinP * amp, 0, 0);
 
-      // Knees bend backward (negative X rotation bends shin toward +Z)
-      this.leftShinPivot.rotation.x = Math.min(0, -Math.max(0, -sinP) * (isSprint ? 1.15 : 0.8) - 0.08);
-      this.rightShinPivot.rotation.x = Math.min(0, -Math.max(0, sinP) * (isSprint ? 1.15 : 0.8) - 0.08);
+      r.leftShinPivot.rotation.x = Math.min(0, -Math.max(0, -sinP) * (isSprint ? 1.15 : 0.8) - 0.08);
+      r.rightShinPivot.rotation.x = Math.min(0, -Math.max(0, sinP) * (isSprint ? 1.15 : 0.8) - 0.08);
 
-      // Opposite arm swing
-      this.leftArmPivot.rotation.x = -sinP * amp * 0.9;
-      this.rightArmPivot.rotation.x = sinP * amp * 0.9;
-      this.leftForearmPivot.rotation.x = isSprint ? 0.95 : 0.42;
-      this.rightForearmPivot.rotation.x = isSprint ? 0.95 : 0.42;
+      r.leftArmPivot.rotation.set(-sinP * amp * 0.9, 0, 0.06);
+      r.rightArmPivot.rotation.set(sinP * amp * 0.9, 0, -0.06);
+      r.leftForearmPivot.rotation.x = isSprint ? 0.98 + sinP * 0.14 : 0.4 + Math.max(0, -sinP) * 0.16;
+      r.rightForearmPivot.rotation.x = isSprint ? 0.98 - sinP * 0.14 : 0.4 + Math.max(0, sinP) * 0.16;
     } else {
-      // Idle breathing pose
-      const t = performance.now() * 0.002;
-      this.hips.position.y = THREE.MathUtils.lerp(
-        this.hips.position.y,
+      r.setExpression('neutral');
+      const t = performance.now() * 0.0018;
+      r.hips.position.y = THREE.MathUtils.lerp(
+        r.hips.position.y,
         0.88 + Math.sin(t) * 0.01 - this.landSquash * 0.4,
         dt * 12,
       );
-      this.torsoPivot.rotation.x = THREE.MathUtils.lerp(this.torsoPivot.rotation.x, 0.02, dt * 10);
-      this.torsoPivot.rotation.y = THREE.MathUtils.lerp(this.torsoPivot.rotation.y, 0, dt * 10);
-      this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, 0, dt * 10);
+      r.hips.rotation.set(0, THREE.MathUtils.lerp(r.hips.rotation.y, 0.04, dt * 8), THREE.MathUtils.lerp(r.hips.rotation.z, 0.015, dt * 8));
+      r.torsoPivot.rotation.x = THREE.MathUtils.lerp(r.torsoPivot.rotation.x, 0.025 + Math.sin(t) * 0.012, dt * 10);
+      r.torsoPivot.rotation.y = THREE.MathUtils.lerp(r.torsoPivot.rotation.y, -0.04, dt * 10);
+      r.headPivot.rotation.set(
+        THREE.MathUtils.lerp(r.headPivot.rotation.x, -0.02, dt * 8),
+        THREE.MathUtils.lerp(r.headPivot.rotation.y, Math.sin(t * 0.45) * 0.12, dt * 5),
+        0,
+      );
 
-      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.03, dt * 10);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, -0.03, dt * 10);
-      this.leftShinPivot.rotation.x = THREE.MathUtils.lerp(this.leftShinPivot.rotation.x, -0.04, dt * 10);
-      this.rightShinPivot.rotation.x = THREE.MathUtils.lerp(this.rightShinPivot.rotation.x, -0.04, dt * 10);
+      r.leftLegPivot.rotation.x = THREE.MathUtils.lerp(r.leftLegPivot.rotation.x, 0.04, dt * 10);
+      r.rightLegPivot.rotation.x = THREE.MathUtils.lerp(r.rightLegPivot.rotation.x, -0.05, dt * 10);
+      r.leftShinPivot.rotation.x = THREE.MathUtils.lerp(r.leftShinPivot.rotation.x, -0.05, dt * 10);
+      r.rightShinPivot.rotation.x = THREE.MathUtils.lerp(r.rightShinPivot.rotation.x, -0.04, dt * 10);
 
-      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, 0.05, dt * 10);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -0.05, dt * 10);
-      this.leftForearmPivot.rotation.x = THREE.MathUtils.lerp(this.leftForearmPivot.rotation.x, 0.16, dt * 10);
-      this.rightForearmPivot.rotation.x = THREE.MathUtils.lerp(this.rightForearmPivot.rotation.x, 0.16, dt * 10);
+      r.leftArmPivot.rotation.set(THREE.MathUtils.lerp(r.leftArmPivot.rotation.x, 0.06, dt * 10), 0, 0.07);
+      r.rightArmPivot.rotation.set(THREE.MathUtils.lerp(r.rightArmPivot.rotation.x, -0.07, dt * 10), 0, -0.07);
+      r.leftForearmPivot.rotation.x = THREE.MathUtils.lerp(r.leftForearmPivot.rotation.x, 0.22, dt * 10);
+      r.rightForearmPivot.rotation.x = THREE.MathUtils.lerp(r.rightForearmPivot.rotation.x, 0.26, dt * 10);
     }
 
     return stepped;
   }
 
   public dispose(): void {
-    for (const m of this.materials) m.dispose();
-    for (const g of this.geometries) g.dispose();
+    this.rig.dispose();
+    this.lib.dispose();
   }
 }

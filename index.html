@@ -11,7 +11,7 @@
 
       <div id="loading-screen" class="overlay-screen">
         <div class="loading-card">
-          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 3</div>
+          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 4</div>
           <h1 class="brand-title">GTA: BIG DREAM<br />SMALL DIH</h1>
           <div class="loading-bar-track">
             <div id="loading-bar-fill" class="loading-bar-fill"></div>
@@ -21,6 +21,19 @@
       </div>
 
       <div id="hud" class="hud hidden" aria-live="polite">
+        <div id="mission-tracker" class="mission-tracker hidden">
+          <div id="mission-tracker-title" class="mission-tracker-title">MISSION</div>
+          <div id="mission-tracker-objective" class="mission-tracker-obj">Objective</div>
+          <div id="mission-tracker-meta" class="mission-tracker-meta">0m</div>
+          <div id="mission-tracker-optional" class="mission-tracker-optional hidden">Optional Bonus</div>
+        </div>
+
+        <div id="mission-banner" class="mission-banner hidden">
+          <div id="mission-banner-tag" class="mission-banner-tag">MISSION STARTED</div>
+          <div id="mission-banner-title" class="mission-banner-title">First Contact</div>
+          <div id="mission-banner-sub" class="mission-banner-sub">Talk to Sajjad</div>
+        </div>
+
         <div class="hud-top-right">
           <div id="hud-wanted-row" class="hud-wanted-row hidden">
             <span id="hud-wanted-state" class="wanted-state">WANTED</span>
@@ -43,6 +56,7 @@
           </div>
           <div class="hud-meta">
             <span id="hud-district">SUNVIEW PARK</span>
+            <span id="hud-time">15:30 • DAY</span>
             <span id="hud-speed">0.0 m/s • IDLE</span>
           </div>
           <div class="hud-coords" id="hud-coords">X 0.0 • Y 0.0 • Z 0.0 • 60 FPS</div>
@@ -96,6 +110,9 @@
         </div>
 
         <div class="prompt-stack">
+          <button id="mission-prompt" class="interaction-prompt mission-prompt hidden" type="button">
+            Press <b>E</b> to <span id="prompt-mission-text">Start Mission</span>
+          </button>
           <button id="talk-prompt" class="interaction-prompt talk-prompt hidden" type="button">
             Press <b>E</b> to talk to <span id="prompt-talk-name">NPC</span>
           </button>
@@ -187,12 +204,26 @@
         </div>
       </div>
 
+      <div id="mission-intro-overlay" class="mission-intro-overlay hidden" role="dialog" aria-modal="true">
+        <div class="mission-intro-card">
+          <div id="mission-intro-subtitle" class="mission-intro-sub">CHAPTER 1</div>
+          <h2 id="mission-intro-title" class="mission-intro-title">First Contact</h2>
+          <p id="mission-intro-desc" class="mission-intro-desc">Description...</p>
+          <div id="mission-intro-reward" class="mission-intro-reward">REWARD: $350</div>
+          <div class="mission-intro-actions">
+            <button id="btn-mission-accept" class="btn-primary" type="button">Start Mission (E)</button>
+            <button id="btn-mission-decline" class="btn-secondary" type="button">Not Yet (Esc)</button>
+          </div>
+        </div>
+      </div>
+
       <div id="pause-menu" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
         <div class="pause-panel">
           <div class="pause-header">
             <span class="pause-badge">PAUSED</span>
-            <h2 id="pause-title">JELLY CITY • PHASE 3</h2>
-            <p class="pause-subtitle">Living NPCs, Companions, Combat &amp; Police</p>
+            <h2 id="pause-title">JELLY CITY • PHASE 5</h2>
+            <p class="pause-subtitle">Multi-District City, Day-Night Cycle &amp; Open World</p>
+            <p id="pause-mission-summary" class="pause-mission-summary">Story: 0 / 3 Missions Completed</p>
           </div>
 
           <div class="pause-controls-grid">
@@ -234,6 +265,16 @@
             </div>
 
             <div class="setting-item setting-inline">
+              <label for="setting-time-of-day">Time of Day</label>
+              <select id="setting-time-of-day">
+                <option value="auto" selected>Dynamic Cycle</option>
+                <option value="day">Midday Sun</option>
+                <option value="evening">Golden Sunset</option>
+                <option value="night">Night Lights</option>
+              </select>
+            </div>
+
+            <div class="setting-item setting-inline">
               <label for="setting-perf-hud">Performance Overlay (F3)</label>
               <input id="setting-perf-hud" type="checkbox" />
             </div>
@@ -254,6 +295,7 @@
           <div class="pause-actions">
             <button id="btn-resume" class="btn-primary" type="button">Resume Game</button>
             <button id="btn-respawn" class="btn-secondary" type="button">Respawn at Plaza</button>
+            <button id="btn-reset-save" class="btn-secondary btn-danger-outline" type="button">Reset Story</button>
           </div>
         </div>
       </div>

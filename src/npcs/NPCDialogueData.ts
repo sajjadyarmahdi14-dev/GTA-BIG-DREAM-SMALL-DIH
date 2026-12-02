@@ -12,6 +12,9 @@ export interface DialogueContext {
   behaviorState: NPCBehaviorState;
   hasOtherCompanion: boolean;
   otherCompanionName: string | null;
+  completedMissions?: readonly string[];
+  storyFlags?: Readonly<Record<string, string>>;
+  availableMission?: { id: string; title: string; baseCash: number } | null;
 }
 
 interface TaggedLine {
@@ -121,6 +124,42 @@ function getAmirTurn(
       speakerRole,
       text: 'Yo—are you insane?! You brought heat right onto my block! Lose the cops before you come stand next to me!',
       choices: [{ id: 'close', label: 'Alright, I am moving!', action: 'close' }],
+    };
+  }
+
+  if (!nodeId && ctx.availableMission?.id === 'm2_loose_ends') {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'Good timing, cousin. My runner vanished somewhere between Midtown Motel and Southport Dock with an unmarked manifest. Grab a car outside the alley and straighten this out.',
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Hang out first (Recruit Amir)'),
+      ],
+    };
+  }
+
+  if (!nodeId && !memory.trustedPlayer && ctx.completedMissions?.includes('m1_first_contact')) {
+    memory.trustedPlayer = true;
+    memory.suspicionStage = 4;
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m3_wrong_place')) {
+    const verdict = ctx.storyFlags?.m3_mersad_verdict;
+    const line =
+      verdict === 'exposed'
+        ? 'You kept it real about Mersad getting fed that decoy. I got eyes watching Midtown tonight—roll with me if you want backup.'
+        : 'Still thinking about that Sunbelt setup. Covering for Mersad bought him breathing room, so let us keep our heads on a swivel.';
+    return {
+      speakerName,
+      speakerRole,
+      text: line,
+      choices: recruitOrLeaveChoices(ctx, 'Recruit Amir as Companion'),
     };
   }
 
@@ -315,6 +354,37 @@ function getMersadTurn(
     };
   }
 
+  if (!nodeId && ctx.availableMission?.id === 'm3_wrong_place') {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'BRO!! Forget my ex for two seconds—my guy’s cousin’s DJ left an unmarked VIP supply crate at Sunbelt Gas on the southeast corner! Completely unguarded! Probably! You driving or what?!',
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Just roll around first (Recruit Mersad)'),
+      ],
+    };
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m3_wrong_place')) {
+    const verdict = ctx.storyFlags?.m3_mersad_verdict;
+    const reactionText =
+      verdict === 'exposed'
+        ? 'YO! Amir texted me forty angry question marks! Did you tell him about the promoter?! I swear I thought there was VIP gear in that crate, bro!!'
+        : 'WAIT—Amir did not even yell at me when I walked past his block?! Did you cover for me?! Legend!! Next club VIP section is on me—once I get paid!!';
+    return {
+      speakerName,
+      speakerRole,
+      text: reactionText,
+      choices: recruitOrLeaveChoices(ctx, 'Hop in with me, let\'s cruise (Recruit)'),
+    };
+  }
+
   const opener = pickWithCooldown(
     [
       { id: 'mersad_o1', text: 'Bro, that girl dumped me again. I\'m looking for someone new. You don\'t know anyone?' },
@@ -402,6 +472,27 @@ function getSajjadTurn(
       speakerRole,
       text: 'HAHAHA! Did you actually try punching my abs?! My core ate your knuckles for breakfast, bro! Want round two or do you want backup?',
       choices: recruitOrLeaveChoices(ctx, 'Okay tough guy, join me (Recruit)'),
+    };
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m3_wrong_place')) {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'Heard you survived a two-star Sunbelt sting, stick-arms! Clearly my workout tips gave you elite getaway stamina. Keep the pump alive!',
+      choices: recruitOrLeaveChoices(ctx, 'Recruit Sajjad as Companion'),
+    };
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m1_first_contact')) {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'You actually got that Commerce parcel to Amir without folding? Respect. Still skipping leg day though, I can tell.',
+      choices: [
+        { id: 'flex', label: 'Are you seriously flexing at nothing?', action: 'next', nextNodeId: 'flex_interrupt' },
+        ...recruitOrLeaveChoices(ctx, 'Recruit Sajjad as Companion'),
+      ],
     };
   }
 

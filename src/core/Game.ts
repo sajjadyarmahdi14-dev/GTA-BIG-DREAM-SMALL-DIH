@@ -7,6 +7,10 @@ import { CompanionManager } from '../npcs/CompanionManager.ts';
 import type { NPCEntity } from '../npcs/NPCEntity.ts';
 import { getPedestrianDialogueTurn, getSpecialDialogueTurn } from '../npcs/NPCDialogueData.ts';
 import type { DialogueChoice, DialogueTurn, NPCBehaviorState } from '../npcs/NPCTypes.ts';
+import { MissionManager } from '../missions/MissionManager.ts';
+import { STORY_MISSIONS } from '../missions/MissionRegistry.ts';
+import type { MissionDecisionPrompt, MissionDialogueLine } from '../missions/MissionTypes.ts';
+import { MissionUI } from '../missions/MissionUI.ts';
 import { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import { PlayerController } from '../player/PlayerController.ts';
 import { CrimeWantedSystem } from '../sandbox/CrimeWantedSystem.ts';
@@ -19,19 +23,26 @@ import { PerfOverlay } from '../ui/PerfOverlay.ts';
 import { TrafficManager } from '../vehicles/TrafficManager.ts';
 import { VehicleManager } from '../vehicles/VehicleManager.ts';
 import { CityBuilder } from '../world/CityBuilder.ts';
-import { createSkyDome } from '../world/SkyDome.ts';
+import { createSkyDomeController, type SkyDomeController } from '../world/SkyDome.ts';
 import { TextureFactory, type WorldTextures } from '../world/TextureFactory.ts';
+import { TimeOfDaySystem } from '../world/TimeOfDaySystem.ts';
+import { getDistrictKindAt } from '../world/WorldMapData.ts';
 import { InputManager } from './InputManager.ts';
+import { SaveSystem } from './SaveSystem.ts';
 import { SettingsManager } from './Settings.ts';
-import type { GameSettings, QualityTier } from './Types.ts';
+import type { GameSettings, QualityTier, TimeOfDayMode } from './Types.ts';
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private sunLight: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private skyDome!: SkyDomeController;
   private sunOffset = new THREE.Vector3(65, 92, 42);
+  private timeOfDay = new TimeOfDaySystem();
 
   private settingsManager = new SettingsManager();
+  private saveSystem = new SaveSystem();
   private audio = new AudioSystem();
   private vehicleAudio = new VehicleAudio(this.audio);
   private input: InputManager;
@@ -44,6 +55,8 @@ export class Game {
   private npcManager!: NPCManager;
   private companionManager = new CompanionManager();
   private crimeSystem = new CrimeWantedSystem();
+  private missionManager!: MissionManager;
+  private missionUI!: MissionUI;
   private cameraController!: ThirdPersonCamera;
   private hud!: HUD;
   private dialogueUI!: DialogueUI;
@@ -54,6 +67,10 @@ export class Game {
 
   private activeDialogueNpc: NPCEntity | null = null;
   private dialoguePrevState: NPCBehaviorState = 'Idle';
+  private scriptedDialogueQueue: MissionDialogueLine[] = [];
+  private scriptedDialogueIndex = 0;
+  private activeScriptedNpcId: string | null = null;
+  private activeDecisionPrompt: MissionDecisionPrompt | null = null;
   private wantedClearedTimer = 0;
 
   private paused = false;
@@ -110,15 +127,24 @@ export class Game {
     onProgress(68, 'Constructing Jelly City Roads, Hubs & Colliders...');
     this.city = new CityBuilder(this.scene, this.physics, this.textures);
     const blueprint = this.city.build();
+    this.timeOfDay.setNightTargets(this.city.getNightEmissiveTargets());
 
     onProgress(82, 'Spawning Vehicles, Traffic & Living NPCs...');
     this.vehicleManager = new VehicleManager(this.scene, this.physics);
+    this.timeOfDay.registerVehicleHeadlightMaterial(this.vehicleManager.getHeadlightMaterial());
     this.vehicleManager.spawnInitialParkedVehicles();
     this.trafficManager = new TrafficManager(this.vehicleManager, this.physics);
     this.trafficManager.spawnInitialTraffic();
 
     this.npcManager = new NPCManager(this.scene, this.physics);
-    this.npcManager.spawnInitialPopulation();
+    this.npcManager.spawnInitialPopulation(blueprint.npcAnchors);
+    if (this.saveSystem.get().completedMissions.includes('m1_first_contact')) {
+      const amir = this.npcManager.getSpecialNPC('amir');
+      if (amir) {
+        amir.memory.trustedPlayer = true;
+        amir.memory.suspicionStage = 4;
+      }
+    }
     this.npcManager.onVehicleStruckNpc = (npc, _vehicle, byPlayer) => {
       if (!byPlayer) return;
       this.npcManager.notifyViolenceAt(npc.x, npc.z, true, 22);
@@ -136,6 +162,8 @@ export class Game {
       this.audio,
       blueprint.spawnPoint,
     );
+    this.player.setMoney(this.saveSystem.get().cash);
+    this.player.onMoneyChange = (cash) => this.saveSystem.updateCash(cash);
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.cameraController = new ThirdPersonCamera(aspect);
@@ -147,6 +175,124 @@ export class Game {
       () => this.input.queueTalk(),
     );
     this.dialogueUI = new DialogueUI((choice) => this.handleDialogueChoice(choice));
+    this.missionUI = new MissionUI(
+      (missionId) => {
+        this.input.setDialogueOpen(false);
+        this.hud.setDialogueOpen(false);
+        this.missionManager.startMission(missionId);
+      },
+      () => {
+        this.input.setDialogueOpen(false);
+        this.hud.setDialogueOpen(false);
+      },
+      () => this.input.queueTalk(),
+    );
+    this.missionManager = new MissionManager(this.scene, this.saveSystem, {
+      onShowMissionIntro: (mission) => {
+        this.closeDialogue(false);
+        this.input.setDialogueOpen(true);
+        this.hud.setDialogueOpen(true);
+        this.missionUI.setMissionPrompt(null);
+        this.hud.setTalkPrompt(null);
+        this.mobileControls.setCanTalk(false);
+        this.missionUI.showIntro(mission);
+        this.audio.playUiClick();
+      },
+      onShowStageDialogue: (lines) => {
+        this.closeDialogue(false);
+        this.scriptedDialogueQueue = lines;
+        this.scriptedDialogueIndex = 0;
+        this.showNextScriptedDialogue();
+      },
+      onShowMissionDecision: (decision) => {
+        this.closeDialogue(false);
+        this.activeDecisionPrompt = decision;
+        this.activeScriptedNpcId = decision.npcId ?? null;
+        this.input.setDialogueOpen(true);
+        this.hud.setDialogueOpen(true);
+        this.missionUI.setMissionPrompt(null);
+        this.hud.setTalkPrompt(null);
+        this.mobileControls.setCanTalk(false);
+        this.dialogueUI.showTurn({
+          speakerName: decision.speaker,
+          speakerRole: decision.role,
+          text: decision.text,
+          choices: decision.options.map((opt, idx) => ({
+            id: opt.id,
+            label: opt.label,
+            action: 'mission_decision',
+            decisionOptionIndex: idx,
+          })),
+        });
+        this.audio.playUiClick();
+      },
+      onTriggerEffect: (effect) => {
+        if (effect === 'trigger_ambush_wanted_2') {
+          const stars = this.crimeSystem.reportCrime('cop_assault', this.audio);
+          const pNow = this.player.getPosition();
+          this.npcManager.notifyViolenceAt(pNow.x, pNow.z, true, 26);
+          this.companionManager.notifyPlayerAction('wanted', stars);
+        }
+      },
+      onMissionStarted: (mission) => {
+        this.audio.playMissionStart();
+        this.missionUI.showBanner(
+          'start',
+          'MISSION STARTED',
+          mission.title,
+          mission.stages[0]?.label ?? '',
+          3.6,
+        );
+      },
+      onObjectiveUpdated: (mission, stage) => {
+        this.audio.playUiClick();
+        this.missionUI.showBanner('objective', 'OBJECTIVE UPDATED', mission.title, stage.label, 3.0);
+      },
+      onMissionCompleted: (mission, basePaid, bonusPaid) => {
+        if (basePaid + bonusPaid > 0) {
+          this.player.addMoney(basePaid + bonusPaid);
+        }
+        if (mission.id === 'm1_first_contact') {
+          const amir = this.npcManager.getSpecialNPC('amir');
+          if (amir) {
+            amir.memory.trustedPlayer = true;
+            amir.memory.suspicionStage = 4;
+          }
+        }
+        this.audio.playMissionComplete();
+        const payText =
+          basePaid > 0
+            ? bonusPaid > 0
+              ? `+$${basePaid.toLocaleString()} Reward (+$${bonusPaid.toLocaleString()} Bonus)`
+              : `+$${basePaid.toLocaleString()} Reward`
+            : 'Completed';
+        this.missionUI.showBanner('complete', 'MISSION COMPLETED', mission.title, payText, 4.6);
+      },
+      onMissionFailed: (mission, reason) => {
+        this.audio.playWantedAlert();
+        this.missionUI.showBanner('fail', 'MISSION FAILED', mission.title, reason, 4.5);
+      },
+      onClearWanted: () => {
+        this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
+      },
+      resolveNpcPosition: (npcId) => {
+        const npc = this.npcManager.getNpcById(npcId);
+        return npc ? { x: npc.x, y: npc.y, z: npc.z } : null;
+      },
+      resolveNearestVehiclePosition: (px, pz) => {
+        let bestPos: { x: number; y: number; z: number; label: string } | null = null;
+        let bestDist = Infinity;
+        for (const v of this.vehicleManager.getAllVehicles()) {
+          if (v.occupied || v.isPolice) continue;
+          const d = Math.hypot(v.x - px, v.z - pz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPos = { x: v.x, y: v.y, z: v.z, label: v.spec.displayName };
+          }
+        }
+        return bestPos;
+      },
+    });
     this.companionHUD = new CompanionHUD(
       () => this.handleCompanionToggle(),
       () => {
@@ -159,6 +305,7 @@ export class Game {
       onResume: () => this.setPaused(false),
       onRespawn: () => {
         this.closeDialogue();
+        this.missionUI.closeIntro();
         this.companionManager.dismiss(this.vehicleManager.activeVehicle, this.physics);
         this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
         if (this.vehicleManager.activeVehicle) {
@@ -168,6 +315,21 @@ export class Game {
         this.player.respawn();
         this.cameraController.reset(blueprint.spawnPoint.yaw, 0.26);
       },
+      onResetStory: () => {
+        this.closeDialogue();
+        this.missionUI.closeIntro();
+        this.missionManager.resetAllProgress();
+        this.player.setMoney(0);
+        this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
+        this.missionUI.showBanner(
+          'objective',
+          'PROGRESS RESET',
+          'New Story State',
+          'Cash & missions cleared cleanly',
+          3.0,
+        );
+      },
+      getMissionSummary: () => this.missionManager.getStorySummary(),
       onInteractionSound: () => this.audio.playUiClick(),
     });
 
@@ -191,6 +353,7 @@ export class Game {
     window.addEventListener('orientationchange', this.handleResize);
     window.visualViewport?.addEventListener('resize', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    window.addEventListener('pagehide', this.handlePageHide);
     this.handleResize();
 
     this.exposeDebugApi();
@@ -202,11 +365,11 @@ export class Game {
   }
 
   private setupAtmosphereAndLighting(): void {
-    const sky = createSkyDome(this.sunOffset);
-    this.scene.add(sky);
+    this.skyDome = createSkyDomeController(this.sunOffset);
+    this.scene.add(this.skyDome.mesh);
 
-    const hemi = new THREE.HemisphereLight(0x9bc4e8, 0x7d654b, 0.78);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x9bc4e8, 0x7d654b, 0.78);
+    this.scene.add(this.hemiLight);
 
     const cam = this.sunLight.shadow.camera;
     cam.left = -22;
@@ -225,6 +388,9 @@ export class Game {
   private applySettings(settings: GameSettings): void {
     this.audio.setVolume(settings.masterVolume);
     this.applyQuality(settings.quality);
+    if (this.timeOfDay.getMode() !== settings.timeOfDay) {
+      this.timeOfDay.setMode(settings.timeOfDay);
+    }
     this.mobileControls?.setTouchMode(settings.touchControls);
     this.perfOverlay.setVisible(settings.showPerfHud);
     if (this.paused) {
@@ -283,6 +449,12 @@ export class Game {
       this.input.clearHeldInputs();
     } else {
       this.lastTimeMs = performance.now();
+    }
+  };
+
+  private handlePageHide = (e: PageTransitionEvent): void => {
+    if (!e.persisted && !this.disposed) {
+      this.dispose();
     }
   };
 
@@ -348,27 +520,105 @@ export class Game {
   }
 
   private handleTalkInteraction(): void {
-    if (this.player.isInVehicle() || this.activeDialogueNpc) return;
+    if (
+      this.player.isInVehicle() ||
+      this.activeDialogueNpc ||
+      this.scriptedDialogueQueue.length > 0 ||
+      this.activeDecisionPrompt ||
+      this.missionUI.isIntroOpen()
+    ) {
+      return;
+    }
     const p = this.player.getTelemetry();
+    if (this.missionManager.handleInteractTrigger(p.x, p.y, p.z, false)) {
+      return;
+    }
+
     const cand = this.npcManager.findNearestTalkTarget(p.x, p.y + 0.9, p.z, 3.6);
     if (!cand) return;
+
+    if (this.missionManager.handleNpcTalkCompleted(cand.npc.spec.id)) {
+      cand.npc.memory.talkCount += 1;
+      cand.npc.memory.hasMet = true;
+      return;
+    }
+
     this.openDialogue(cand.npc);
+  }
+
+  private showNextScriptedDialogue(): void {
+    if (this.scriptedDialogueIndex >= this.scriptedDialogueQueue.length) {
+      this.scriptedDialogueQueue = [];
+      this.scriptedDialogueIndex = 0;
+      this.activeScriptedNpcId = null;
+      this.closeDialogue();
+      return;
+    }
+    const line = this.scriptedDialogueQueue[this.scriptedDialogueIndex];
+    this.activeScriptedNpcId = line.npcId ?? null;
+    const isLast = this.scriptedDialogueIndex + 1 >= this.scriptedDialogueQueue.length;
+    this.input.setDialogueOpen(true);
+    this.hud.setDialogueOpen(true);
+    this.hud.setTalkPrompt(null);
+    this.missionUI.setMissionPrompt(null);
+    this.mobileControls.setCanTalk(false);
+    this.dialogueUI.showTurn({
+      speakerName: line.speaker,
+      speakerRole: line.role,
+      text: line.text,
+      choices: [
+        {
+          id: 'mission_next',
+          label: isLast ? 'Continue' : 'Next',
+          action: 'mission_close',
+        },
+      ],
+    });
+    this.audio.playUiClick();
   }
 
   private buildDialogueTurn(npc: NPCEntity, nodeId?: string): DialogueTurn {
     const activeCompanion = this.companionManager.getActiveCompanion();
+    const save = this.saveSystem.get();
+    const availMission = this.missionManager.getAvailableMissionForNpc(npc.spec.id);
     const ctx = {
       wantedLevel: this.crimeSystem.wantedLevel,
       isRecruited: npc.isCompanion,
       behaviorState: npc.state,
       hasOtherCompanion: Boolean(activeCompanion && activeCompanion !== npc),
       otherCompanionName: activeCompanion ? activeCompanion.spec.name : null,
+      completedMissions: save.completedMissions,
+      storyFlags: save.storyFlags,
+      availableMission: availMission
+        ? { id: availMission.id, title: availMission.title, baseCash: availMission.reward.baseCash }
+        : null,
     };
 
-    if (npc.spec.specialId) {
-      return getSpecialDialogueTurn(npc.spec.specialId, npc.memory, ctx, nodeId);
+    const baseTurn = npc.spec.specialId
+      ? getSpecialDialogueTurn(npc.spec.specialId, npc.memory, ctx, nodeId)
+      : getPedestrianDialogueTurn(npc.spec.name, npc.memory);
+
+    if (
+      !nodeId &&
+      ctx.wantedLevel === 0 &&
+      availMission &&
+      !baseTurn.choices.some((c) => c.action === 'start_mission')
+    ) {
+      return {
+        ...baseTurn,
+        choices: [
+          {
+            id: `start_${availMission.id}`,
+            label: `Start Job: ${availMission.title} ($${availMission.reward.baseCash})`,
+            action: 'start_mission',
+            missionId: availMission.id,
+          },
+          ...baseTurn.choices,
+        ],
+      };
     }
-    return getPedestrianDialogueTurn(npc.spec.name, npc.memory);
+
+    return baseTurn;
   }
 
   private openDialogue(npc: NPCEntity): void {
@@ -385,19 +635,44 @@ export class Game {
     this.input.setDialogueOpen(true);
     this.hud.setDialogueOpen(true);
     this.hud.setTalkPrompt(null);
+    this.missionUI.setMissionPrompt(null);
     this.mobileControls.setCanTalk(false);
     this.dialogueUI.showTurn(turn);
     this.audio.playUiClick();
   }
 
   private handleDialogueChoice(choice: DialogueChoice): void {
+    this.audio.playUiClick();
+
+    if (choice.action === 'mission_close') {
+      this.scriptedDialogueIndex += 1;
+      this.showNextScriptedDialogue();
+      return;
+    }
+
+    if (choice.action === 'mission_decision' && choice.decisionOptionIndex !== undefined) {
+      const prompt = this.activeDecisionPrompt;
+      const option = prompt?.options[choice.decisionOptionIndex];
+      this.activeDecisionPrompt = null;
+      if (option) {
+        this.missionManager.handleDecisionSelected(option);
+      } else {
+        this.closeDialogue();
+      }
+      return;
+    }
+
     const npc = this.activeDialogueNpc;
     if (!npc) {
       this.closeDialogue();
       return;
     }
 
-    this.audio.playUiClick();
+    if (choice.action === 'start_mission' && choice.missionId) {
+      this.closeDialogue();
+      this.missionManager.startMission(choice.missionId);
+      return;
+    }
 
     if (choice.action === 'next') {
       const turn = this.buildDialogueTurn(npc, choice.nextNodeId);
@@ -436,15 +711,23 @@ export class Game {
     this.closeDialogue();
   }
 
-  private closeDialogue(): void {
+  private closeDialogue(notifyMission = true): void {
     if (this.activeDialogueNpc && this.activeDialogueNpc.state === 'Talking') {
       this.activeDialogueNpc.state =
         this.dialoguePrevState === 'Talking' ? 'Idle' : this.dialoguePrevState;
     }
     this.activeDialogueNpc = null;
+    this.scriptedDialogueQueue = [];
+    this.scriptedDialogueIndex = 0;
+    this.activeScriptedNpcId = null;
+    this.activeDecisionPrompt = null;
     this.dialogueUI?.close();
+    this.missionUI?.closeIntro();
     this.hud?.setDialogueOpen(false);
     this.input.setDialogueOpen(false);
+    if (notifyMission) {
+      this.missionManager?.handleDialogueClosed();
+    }
   }
 
   private handleCompanionToggle(): void {
@@ -455,7 +738,15 @@ export class Game {
   }
 
   private handleMeleeAttack(): void {
-    if (this.player.isInVehicle() || this.activeDialogueNpc) return;
+    if (
+      this.player.isInVehicle() ||
+      this.activeDialogueNpc ||
+      this.scriptedDialogueQueue.length > 0 ||
+      this.activeDecisionPrompt ||
+      this.missionUI.isIntroOpen()
+    ) {
+      return;
+    }
     if (!this.player.tryStartPunch()) return;
 
     const p = this.player.getTelemetry();
@@ -497,6 +788,14 @@ export class Game {
     const settings = this.settingsManager.get();
 
     if (!this.paused) {
+      this.timeOfDay.update(
+        dt,
+        this.sunOffset,
+        this.sunLight,
+        this.hemiLight,
+        this.scene.fog as THREE.FogExp2,
+        this.skyDome,
+      );
       if (this.input.consumeTalk()) {
         this.handleTalkInteraction();
       }
@@ -507,7 +806,12 @@ export class Game {
         this.handleMeleeAttack();
       }
       if (this.input.consumeInteract()) {
-        if (!this.activeDialogueNpc) {
+        if (
+          !this.activeDialogueNpc &&
+          this.scriptedDialogueQueue.length === 0 &&
+          !this.activeDecisionPrompt &&
+          !this.missionUI.isIntroOpen()
+        ) {
           this.handleVehicleInteraction();
         }
       }
@@ -515,10 +819,16 @@ export class Game {
       const activeVehicle = this.vehicleManager.activeVehicle;
       const lookDelta = this.input.consumeLookDelta();
       const zoomDelta = this.input.consumeZoomDelta();
-      const dialogueActive = Boolean(this.activeDialogueNpc);
+      const dialogueActive =
+        Boolean(this.activeDialogueNpc) ||
+        this.scriptedDialogueQueue.length > 0 ||
+        Boolean(this.activeDecisionPrompt) ||
+        this.missionUI.isIntroOpen();
 
       if (activeVehicle) {
-        const drivingInput = this.input.getDrivingInput();
+        const drivingInput = dialogueActive
+          ? { throttle: 0, brake: 1, steer: 0, handbrake: false, boost: false }
+          : this.input.getDrivingInput();
         const outcome = this.vehicleManager.updateActiveVehicle(
           dt,
           drivingInput,
@@ -572,17 +882,21 @@ export class Game {
 
         this.updateSunShadowTarget(activeVehicle.x, activeVehicle.z);
         this.hud.setTalkPrompt(null);
+        this.missionUI.setMissionPrompt(null);
         this.mobileControls.setCanTalk(false);
       } else {
         if (!dialogueActive) {
           this.player.update(dt, this.input, this.cameraController.getYaw());
         } else {
-          // Keep idle animation ticking when chatting
+          // Keep idle animation ticking when chatting and face speaking NPC
           const tIdle = this.player.getTelemetry();
           this.player.character.update(dt, 0, 0, 'IDLE');
-          if (this.activeDialogueNpc) {
-            const dx = this.activeDialogueNpc.x - tIdle.x;
-            const dz = this.activeDialogueNpc.z - tIdle.z;
+          const speakerNpc =
+            this.activeDialogueNpc ??
+            (this.activeScriptedNpcId ? this.npcManager.getNpcById(this.activeScriptedNpcId) : null);
+          if (speakerNpc) {
+            const dx = speakerNpc.x - tIdle.x;
+            const dz = speakerNpc.z - tIdle.z;
             this.player.character.root.rotation.y = Math.atan2(-dx, -dz);
           }
         }
@@ -601,12 +915,67 @@ export class Game {
           );
           this.mobileControls.setCanEnterVehicle(Boolean(nearby));
 
-          const talkCand = this.npcManager.findNearestTalkTarget(p.x, p.y + 0.9, p.z, 3.6);
-          this.hud.setTalkPrompt(talkCand ? talkCand.npc.spec.name : null);
-          this.mobileControls.setCanTalk(Boolean(talkCand), talkCand?.npc.spec.name);
+          // Settle any randomly startled mission target NPC nearby unless player attacked them,
+          // and keep active talk_npc targets attentive when player is approaching closely
+          const activeStage = this.missionManager.getCurrentStage();
+          const missionNpcId =
+            activeStage?.kind === 'talk_npc'
+              ? activeStage.npcId
+              : this.missionManager.getNextStartableMission()?.starterNpcId;
+          if (missionNpcId) {
+            const mNpc = this.npcManager.getNpcById(missionNpcId);
+            if (mNpc && !mNpc.isCompanion && Math.hypot(mNpc.x - p.x, mNpc.z - p.z) < 10) {
+              if (mNpc.state === 'Fleeing' && !mNpc.memory.attackedByPlayer) {
+                mNpc.state = 'Idle';
+                mNpc.stateTimer = 3.5;
+              } else if (mNpc.state === 'Wandering') {
+                mNpc.state = 'Idle';
+                mNpc.stateTimer = 3.5;
+                mNpc.vx = 0;
+                mNpc.vz = 0;
+              }
+            }
+          }
+
+          const nearbyMission = this.missionManager.findNearbyInteraction(p.x, p.y, p.z, false);
+          this.missionUI.setMissionPrompt(nearbyMission ? nearbyMission.promptText : null);
+
+          const talkCand = nearbyMission
+            ? null
+            : this.npcManager.findNearestTalkTarget(p.x, p.y + 0.9, p.z, 3.6);
+
+          if (nearbyMission) {
+            this.hud.setTalkPrompt(null);
+            const label = nearbyMission.kind === 'start_marker' ? 'Start Mission' : 'Interact';
+            this.mobileControls.setCanTalk(true, label, true);
+          } else if (talkCand) {
+            const isTalkMissionObj = Boolean(
+              this.missionManager.getActiveTalkObjectiveForNpc(talkCand.npc.spec.id),
+            );
+            const hasJobOffer = Boolean(
+              this.missionManager.getAvailableMissionForNpc(talkCand.npc.spec.id),
+            );
+            const desktopLabel = isTalkMissionObj
+              ? `${talkCand.npc.spec.name} (Mission)`
+              : hasJobOffer
+                ? `${talkCand.npc.spec.name} • Mission Available`
+                : talkCand.npc.spec.name;
+            const mobileLabel = isTalkMissionObj
+              ? `${talkCand.npc.spec.name} ★`
+              : hasJobOffer
+                ? `${talkCand.npc.spec.name} (Job)`
+                : talkCand.npc.spec.name;
+            this.hud.setTalkPrompt(desktopLabel);
+            this.mobileControls.setCanTalk(true, mobileLabel, isTalkMissionObj || hasJobOffer);
+          } else {
+            this.hud.setTalkPrompt(null);
+            this.mobileControls.setCanTalk(false);
+          }
         } else {
           this.hud.setInteractionPrompt(null);
           this.hud.setTalkPrompt(null);
+          this.missionUI.setMissionPrompt(null);
+          this.mobileControls.setCanTalk(false);
         }
 
         this.player.getCameraTarget(this.camTargetTmp);
@@ -631,14 +1000,16 @@ export class Game {
         this.updateSunShadowTarget(pPos.x, pPos.z);
       }
 
+      const timeSnapNow = this.timeOfDay.getSnapshot();
       const pNow = this.player.getPosition();
       const pTeleNow = this.player.getTelemetry();
       this.vehicleManager.updateVisibility(pNow.x, pNow.z);
       this.trafficManager.update(
         dt,
-        { x: pNow.x, z: pNow.z },
+        { x: pNow.x, y: pNow.y, z: pNow.z },
         Boolean(activeVehicle),
         this.player.collider.handle,
+        timeSnapNow.phase,
       );
 
       const npcEvents = this.npcManager.update(
@@ -647,18 +1018,20 @@ export class Game {
         pNow.y,
         pNow.z,
         Boolean(activeVehicle),
-        this.activeDialogueNpc?.spec.id ?? null,
+        this.activeDialogueNpc?.spec.id ?? this.activeScriptedNpcId ?? null,
         this.vehicleManager.getAllVehicles(),
         this.crimeSystem.wantedLevel,
+        timeSnapNow.phase,
       );
 
-      if (npcEvents.playerHitDamage > 0 && !activeVehicle) {
+      if (!dialogueActive && npcEvents.playerHitDamage > 0 && !activeVehicle) {
         const wasted = this.player.takeDamage(npcEvents.playerHitDamage);
         this.audio.playPunchHit();
         if (wasted) {
           this.closeDialogue();
           this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
           this.companionManager.dismiss(null, this.physics);
+          this.missionManager.handlePlayerWasted();
           this.hud.setBarkBanner({ speaker: 'HOSPITAL', text: 'Knocked out — recovered at Sunview Park.' });
         }
       }
@@ -674,20 +1047,54 @@ export class Game {
         this.npcManager.getAllNPCs(),
       );
 
-      const wantedState = this.crimeSystem.update(
-        dt,
-        pNow.x,
-        pNow.z,
-        Boolean(activeVehicle),
-        this.player.collider.handle,
-        this.physics,
-        this.vehicleManager,
-        this.npcManager,
-      );
+      const wantedState = dialogueActive
+        ? {
+            wantedLevel: this.crimeSystem.wantedLevel,
+            evading: this.crimeSystem.isEvading,
+            evadeProgress:
+              this.crimeSystem.wantedLevel > 0
+                ? Math.min(1, this.crimeSystem.evadeTimer / (6 + this.crimeSystem.wantedLevel * 2))
+                : 0,
+            justCleared: false,
+            policeCruiserCount: 0,
+          }
+        : this.crimeSystem.update(
+            dt,
+            pNow.x,
+            pNow.z,
+            Boolean(activeVehicle),
+            this.player.collider.handle,
+            this.physics,
+            this.vehicleManager,
+            this.npcManager,
+          );
       this.hud.setWantedState(wantedState.wantedLevel, wantedState.evading);
       if (wantedState.justCleared) {
         this.wantedClearedTimer = 3.0;
       }
+
+      this.missionManager.update(
+        dt,
+        pNow.x,
+        pNow.y,
+        pNow.z,
+        pTeleNow.health,
+        Boolean(activeVehicle),
+        wantedState,
+        dialogueActive,
+      );
+      this.missionUI.updateBannerTimer(dt);
+      const missionSnap = this.missionManager.getSnapshot(pNow.x, pNow.z);
+      const nextStarter = this.missionManager.getNextStarterInfo(pNow.x, pNow.z);
+      const saveData = this.saveSystem.get();
+      this.missionUI.updateTracker(
+        missionSnap,
+        nextStarter?.mission ?? null,
+        saveData.completedMissions.length,
+        STORY_MISSIONS.length,
+        nextStarter?.distanceMeters ?? null,
+        nextStarter?.compassDir ?? null,
+      );
 
       this.companionHUD.update(this.companionManager.getActiveCompanion());
       if (this.wantedClearedTimer > 0) {
@@ -706,6 +1113,7 @@ export class Game {
 
     const telemetry = this.player.getTelemetry();
     const activeDriving = this.vehicleManager.activeVehicle?.getTelemetry() ?? null;
+    const timeSnap = this.timeOfDay.getSnapshot();
     this.hud.update(
       telemetry,
       activeDriving,
@@ -713,7 +1121,10 @@ export class Game {
       this.fps,
       this.vehicleManager.getAllVehicles(),
       this.npcManager.getMiniMapMarkers(),
+      this.missionManager.getRadarMarker(telemetry.x, telemetry.z),
+      `${timeSnap.clockText} • ${timeSnap.phase}`,
     );
+    this.skyDome.mesh.position.copy(this.cameraController.camera.position);
     this.renderer.render(this.scene, this.cameraController.camera);
     const frameEndMs = performance.now();
     const rawFrameMs = Math.max(0.1, rawDt * 1000);
@@ -753,13 +1164,19 @@ export class Game {
         const comp = this.companionManager.getActiveCompanion();
         const allNpcs = this.npcManager.getAllNPCs();
         let nearestCar: { id: string; x: number; z: number } | null = null;
+        let nearestParkedCar: { id: string; x: number; z: number } | null = null;
         let bestCarDist = Infinity;
+        let bestParkedDist = Infinity;
         for (const v of this.vehicleManager.getAllVehicles()) {
           if (v.occupied) continue;
           const d = Math.hypot(v.x - p.x, v.z - p.z);
           if (d < bestCarDist) {
             bestCarDist = d;
             nearestCar = { id: v.id, x: v.x, z: v.z };
+          }
+          if (!v.isTraffic && !v.isPolice && d < bestParkedDist) {
+            bestParkedDist = d;
+            nearestParkedCar = { id: v.id, x: v.x, z: v.z };
           }
         }
         return {
@@ -782,6 +1199,14 @@ export class Game {
             pixelRatio: this.renderer.getPixelRatio(),
             quality: this.settingsManager.get().quality,
             cityMeshes: this.city ? this.scene.children.find((c) => c.type === 'Group')?.children.length ?? -1 : -1,
+            npcMeshNodes: allNpcs.reduce((acc, n) => {
+              if (!n.mesh.root.visible) return acc;
+              let c = 0;
+              n.mesh.root.traverse((o) => {
+                if (o instanceof THREE.Mesh && o.visible) c += o.castShadow ? 2 : 1;
+              });
+              return acc + c;
+            }, 0),
           },
           inVehicle: this.player.isInVehicle(),
           touchActive: this.mobileControls.isActive(),
@@ -789,8 +1214,26 @@ export class Game {
             isPortrait: this.mobileControls.getIsPortrait(),
             rotatePromptVisible: this.mobileControls.isRotatePromptVisible(),
           },
-          dialogueOpen: Boolean(this.activeDialogueNpc),
-          dialogueSpeaker: this.activeDialogueNpc?.spec.name ?? null,
+          dialogueOpen:
+            Boolean(this.activeDialogueNpc) ||
+            this.scriptedDialogueQueue.length > 0 ||
+            Boolean(this.activeDecisionPrompt),
+          dialogueSpeaker:
+            this.activeDialogueNpc?.spec.name ??
+            this.activeDecisionPrompt?.speaker ??
+            (this.scriptedDialogueQueue.length > 0
+              ? this.scriptedDialogueQueue[this.scriptedDialogueIndex]?.speaker ?? null
+              : null),
+          mission: {
+            active: this.missionManager.getSnapshot(p.x, p.z),
+            states: this.missionManager.getAllMissionStates(),
+            introOpen: this.missionUI.isIntroOpen(),
+            decisionOpen: Boolean(this.activeDecisionPrompt),
+            storySummary: this.missionManager.getStorySummary(),
+            bannerVisible: !document.getElementById('mission-banner')?.classList.contains('hidden'),
+            promptVisible: !document.getElementById('mission-prompt')?.classList.contains('hidden'),
+            save: this.saveSystem.get(),
+          },
           nearbyTalkTarget: talkTarget
             ? { id: talkTarget.npc.spec.id, name: talkTarget.npc.spec.name, distance: talkTarget.distance }
             : null,
@@ -837,6 +1280,7 @@ export class Game {
             ? { id: nearby.vehicle.id, name: nearby.vehicle.spec.displayName, distance: nearby.distance }
             : null,
           nearestCar,
+          nearestParkedCar,
           driving: active ? active.getTelemetry() : null,
           vehiclePose: active
             ? { x: active.x, y: active.y, z: active.z, yaw: active.yaw, passengerId: active.passengerId }
@@ -846,8 +1290,60 @@ export class Game {
             .getAllVehicles()
             .filter((v) => v.isTraffic)
             .map((v) => ({ id: v.id, x: v.x, z: v.z, speed: v.forwardSpeed })),
+          otherVehiclePositions: this.vehicleManager
+            .getAllVehicles()
+            .filter((v) => v !== active)
+            .map((v) => ({ id: v.id, x: v.x, z: v.z })),
+          nearbyNpcPositions: allNpcs
+            .filter((n) => n.isAlive() && n.state !== 'RidingVehicle' && Math.hypot(n.x - p.x, n.z - p.z) < 58)
+            .map((n) => ({
+              id: n.spec.id,
+              name: n.spec.name,
+              x: n.x,
+              z: n.z,
+              yaw: n.yaw,
+              build: n.spec.appearance.bodyBuild ?? 'average',
+              top: n.spec.appearance.topStyle ?? 'tshirt',
+              hair: n.spec.appearance.hairStyle ?? 'fade_short',
+            })),
           telemetry: p,
+          district: p.district,
+          districtKind: getDistrictKindAt(p.x, p.z),
+          timeOfDay: {
+            ...this.timeOfDay.getSnapshot(),
+            mode: this.timeOfDay.getMode(),
+          },
+          npcPopulation: this.npcManager.getPopulationStats(p.x, p.z),
+          trafficActive: this.trafficManager.getActiveCount(),
         };
+      },
+      setCameraOrbit: (yaw: number, pitch = 0.2, zoomOffset = -1.8) => {
+        this.cameraController.reset(yaw, pitch);
+        this.cameraController.adjustZoom(zoomOffset);
+      },
+      setTimeOfDay: (mode: TimeOfDayMode, hours?: number) => {
+        this.settingsManager.update({ timeOfDay: mode });
+        this.timeOfDay.setMode(mode);
+        if (typeof hours === 'number') {
+          this.timeOfDay.setHours(hours);
+        }
+        this.timeOfDay.update(
+          0,
+          this.sunOffset,
+          this.sunLight,
+          this.hemiLight,
+          this.scene.fog as THREE.FogExp2,
+          this.skyDome,
+        );
+      },
+      teleportPlayer: (x: number, z: number, y = 0.2, yaw?: number) => {
+        const active = this.vehicleManager.activeVehicle;
+        if (active) {
+          active.teleportPose(x, y, z, yaw ?? active.yaw);
+          this.player.syncInsideVehicle(active.x, active.y, active.z, active.yaw);
+        } else {
+          this.player.teleportTo(x, y, z, yaw);
+        }
       },
     };
   }
@@ -859,8 +1355,11 @@ export class Game {
     window.removeEventListener('orientationchange', this.handleResize);
     window.visualViewport?.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    window.removeEventListener('pagehide', this.handlePageHide);
     this.input.dispose();
     this.dialogueUI?.dispose();
+    this.missionUI?.dispose();
+    this.missionManager?.dispose(this.scene);
     this.npcManager?.dispose();
     this.vehicleManager?.dispose();
     this.player?.dispose();

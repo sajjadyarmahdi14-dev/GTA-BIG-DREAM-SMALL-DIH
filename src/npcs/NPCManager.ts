@@ -1,10 +1,16 @@
 import * as THREE from 'three';
+import type { DistrictKind, RegionalNpcAnchor, TimePhase } from '../core/Types.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { Vehicle } from '../vehicles/Vehicle.ts';
-import { SIDEWALK_TOP_Y } from '../world/WorldMapData.ts';
+import { SIDEWALK_TOP_Y, getDistrictKindAt } from '../world/WorldMapData.ts';
 import { NPCAppearanceBuilder } from './NPCAppearance.ts';
 import { NPC_BOTTOM_OFFSET, NPC_CAPSULE_HALF_HEIGHT, NPC_CAPSULE_RADIUS, NPCEntity } from './NPCEntity.ts';
 import type { NPCPersonality, NPCSpawnSpec, SpecialCharacterId } from './NPCTypes.ts';
+import {
+  SPECIAL_APPEARANCES,
+  createDistrictPedestrianAppearance,
+  createPoliceAppearance,
+} from './NPCVisualProfiles.ts';
 
 export interface NPCMiniMapMarker {
   id: string;
@@ -67,24 +73,7 @@ const SPECIAL_SPAWNS: NPCSpawnSpec[] = [
     patrolRadius: 5.0,
     walkSpeed: 2.05,
     maxHealth: 130,
-    appearance: {
-      id: 'special-amir',
-      name: 'Amir',
-      specialId: 'amir',
-      role: 'special',
-      personality: 'street',
-      heightScale: 1.03,
-      bulkScale: 1.02,
-      shoulderScale: 1.06,
-      skinColor: 0xc58d67,
-      hairColor: 0x161414,
-      shirtColor: 0x2b2d34,
-      jacketColor: 0x1e242c,
-      pantsColor: 0x233146,
-      shoeColor: 0xe6e4de,
-      hasCigarette: true,
-      patternedShirt: 'graphic',
-    },
+    appearance: SPECIAL_APPEARANCES.amir,
   },
   {
     id: 'special-mersad',
@@ -101,26 +90,7 @@ const SPECIAL_SPAWNS: NPCSpawnSpec[] = [
     patrolRadius: 5.5,
     walkSpeed: 2.35,
     maxHealth: 105,
-    appearance: {
-      id: 'special-mersad',
-      name: 'Mersad',
-      specialId: 'mersad',
-      role: 'special',
-      personality: 'party',
-      heightScale: 0.99,
-      bulkScale: 0.94,
-      shoulderScale: 0.96,
-      skinColor: 0xd09874,
-      hairColor: 0x1c1715,
-      shirtColor: 0x7b2294,
-      jacketColor: 0xff2f92,
-      pantsColor: 0x161820,
-      shoeColor: 0xffffff,
-      hasShades: true,
-      shadesColor: 0x14d6ff,
-      hasChain: true,
-      patternedShirt: 'party',
-    },
+    appearance: SPECIAL_APPEARANCES.mersad,
   },
   {
     id: 'special-sajjad',
@@ -137,23 +107,7 @@ const SPECIAL_SPAWNS: NPCSpawnSpec[] = [
     patrolRadius: 6.5,
     walkSpeed: 2.1,
     maxHealth: 155,
-    appearance: {
-      id: 'special-sajjad',
-      name: 'Sajjad',
-      specialId: 'sajjad',
-      role: 'special',
-      personality: 'gym',
-      heightScale: 1.07,
-      bulkScale: 1.24,
-      shoulderScale: 1.38,
-      skinColor: 0xc28159,
-      hairColor: 0x141212,
-      shirtColor: 0xc28159,
-      pantsColor: 0x20232b,
-      shoeColor: 0x1b1e24,
-      shirtless: true,
-      hasChain: true,
-    },
+    appearance: SPECIAL_APPEARANCES.sajjad,
   },
 ];
 
@@ -178,18 +132,36 @@ const PEDESTRIAN_SLOTS: Array<{ x: number; z: number; personality: NPCPersonalit
   { x: 42, z: 54, personality: 'bold' },
 ];
 
-const SHIRT_COLORS = [0x3d689c, 0xc75442, 0xe4ddd0, 0x3f7a54, 0xd49b35, 0x6f4b91, 0x2b303a, 0xa83e6d];
-const PANTS_COLORS = [0x243142, 0x1f2126, 0x4b4238, 0x2e3f52, 0x35373d];
-const SKIN_TONES = [0xdba580, 0xc98c63, 0xa66b46, 0x7a492e, 0xe8baa0];
-const HAIR_COLORS = [0x1b1715, 0x3d281b, 0x735232, 0x121215, 0x9e7d45];
-const SHOE_COLORS = [0xe8e5de, 0x22252c, 0x80372b, 0x345580];
+const DISTRICT_LOCAL_CAP: Record<DistrictKind, Record<TimePhase, number>> = {
+  downtown: { DAY: 12, EVENING: 10, NIGHT: 6 },
+  commercial: { DAY: 12, EVENING: 10, NIGHT: 5 },
+  nightlife: { DAY: 6, EVENING: 11, NIGHT: 14 },
+  park: { DAY: 9, EVENING: 8, NIGHT: 4 },
+  residential: { DAY: 6, EVENING: 5, NIGHT: 3 },
+  industrial: { DAY: 6, EVENING: 4, NIGHT: 3 },
+  suburbs: { DAY: 4, EVENING: 4, NIGHT: 2 },
+};
+
+const ANCHOR_PHASE_WEIGHT: Record<DistrictKind, Record<TimePhase, number>> = {
+  downtown: { DAY: 1.45, EVENING: 1.15, NIGHT: 0.7 },
+  commercial: { DAY: 1.5, EVENING: 1.25, NIGHT: 0.55 },
+  nightlife: { DAY: 0.55, EVENING: 1.55, NIGHT: 2.0 },
+  park: { DAY: 1.25, EVENING: 1.0, NIGHT: 0.45 },
+  residential: { DAY: 0.65, EVENING: 0.7, NIGHT: 0.35 },
+  industrial: { DAY: 0.7, EVENING: 0.5, NIGHT: 0.35 },
+  suburbs: { DAY: 0.4, EVENING: 0.45, NIGHT: 0.2 },
+};
 
 export class NPCManager {
   private scene: THREE.Scene;
   private physics: PhysicsWorld;
   private appearanceBuilder = new NPCAppearanceBuilder();
   private npcs: NPCEntity[] = [];
+  private regionalAnchors: RegionalNpcAnchor[] = [];
   private chatCheckTimer = 1.8;
+  private regionalPoolTimer = 0.75;
+  private lastStreamX = 0;
+  private lastStreamZ = 0;
   private policeSeq = 0;
 
   public onVehicleStruckNpc?: (npc: NPCEntity, vehicle: Vehicle, byPlayer: boolean) => void;
@@ -199,46 +171,200 @@ export class NPCManager {
     this.physics = physics;
   }
 
-  public spawnInitialPopulation(): void {
+  public spawnInitialPopulation(anchors: RegionalNpcAnchor[] = []): void {
+    this.regionalAnchors = anchors;
+
     for (const spec of SPECIAL_SPAWNS) {
       this.spawnFromSpec(spec);
     }
 
-    PEDESTRIAN_SLOTS.forEach((slot, idx) => {
-      const shirtColor = SHIRT_COLORS[idx % SHIRT_COLORS.length];
+    const totalPool = 26;
+    const expandedAnchors = anchors.filter((a) => Math.hypot(a.x, a.z) > 85);
+
+    for (let idx = 0; idx < totalPool; idx++) {
+      let x: number;
+      let y: number;
+      let z: number;
+      let personality: NPCPersonality;
+      let patrolRadius = 11 + (idx % 4) * 3;
+
+      if (idx < PEDESTRIAN_SLOTS.length) {
+        const slot = PEDESTRIAN_SLOTS[idx];
+        x = slot.x;
+        y = SIDEWALK_TOP_Y;
+        z = slot.z;
+        personality = slot.personality;
+      } else if (expandedAnchors.length > 0) {
+        const aIdx = Math.floor(((idx - PEDESTRIAN_SLOTS.length) / Math.max(1, totalPool - PEDESTRIAN_SLOTS.length)) * expandedAnchors.length);
+        const anchor = expandedAnchors[aIdx % expandedAnchors.length];
+        x = anchor.x;
+        y = anchor.y;
+        z = anchor.z;
+        personality =
+          anchor.district === 'nightlife'
+            ? 'party'
+            : anchor.district === 'industrial'
+              ? 'street'
+              : idx % 3 === 0
+                ? 'chill'
+                : 'nervous';
+        if (anchor.behavior === 'bench_linger' || anchor.behavior === 'club_queue' || anchor.behavior === 'worker_idle') {
+          patrolRadius = 4.5;
+        }
+      } else {
+        const slot = PEDESTRIAN_SLOTS[idx % PEDESTRIAN_SLOTS.length];
+        x = slot.x;
+        y = SIDEWALK_TOP_Y;
+        z = slot.z;
+        personality = slot.personality;
+      }
+
+      const pedId = `ped-${idx + 1}`;
+      const pedName = PEDESTRIAN_FIRST_NAMES[idx % PEDESTRIAN_FIRST_NAMES.length];
+      const spawnDistrict = getDistrictKindAt(x, z);
       const spec: NPCSpawnSpec = {
-        id: `ped-${idx + 1}`,
-        name: PEDESTRIAN_FIRST_NAMES[idx % PEDESTRIAN_FIRST_NAMES.length],
+        id: pedId,
+        name: pedName,
         role: 'pedestrian',
-        personality: slot.personality,
-        x: slot.x,
-        y: SIDEWALK_TOP_Y,
-        z: slot.z,
+        personality,
+        x,
+        y,
+        z,
         yaw: ((idx * 1.37) % (Math.PI * 2)) - Math.PI,
-        homeX: slot.x,
-        homeZ: slot.z,
-        patrolRadius: 11 + (idx % 4) * 3,
+        homeX: x,
+        homeZ: z,
+        patrolRadius,
         walkSpeed: 1.7 + (idx % 5) * 0.2,
-        maxHealth: slot.personality === 'bold' ? 110 : 85,
-        appearance: {
-          id: `ped-${idx + 1}`,
-          name: PEDESTRIAN_FIRST_NAMES[idx % PEDESTRIAN_FIRST_NAMES.length],
-          role: 'pedestrian',
-          personality: slot.personality,
-          heightScale: 0.94 + (idx % 4) * 0.035,
-          bulkScale: 0.92 + (idx % 3) * 0.08,
-          shoulderScale: 0.95 + (idx % 3) * 0.06,
-          skinColor: SKIN_TONES[idx % SKIN_TONES.length],
-          hairColor: HAIR_COLORS[(idx * 2) % HAIR_COLORS.length],
-          shirtColor,
-          jacketColor: idx % 3 === 0 ? 0x262c36 : undefined,
-          pantsColor: PANTS_COLORS[idx % PANTS_COLORS.length],
-          shoeColor: SHOE_COLORS[idx % SHOE_COLORS.length],
-          hasShades: idx % 5 === 1,
-        },
+        maxHealth: personality === 'bold' ? 110 : 85,
+        appearance: createDistrictPedestrianAppearance(pedId, pedName, spawnDistrict, personality, idx * 7 + 3, 'DAY'),
       };
       this.spawnFromSpec(spec);
-    });
+    }
+  }
+
+  public getPopulationStats(playerX: number, playerZ: number): {
+    totalNpcs: number;
+    ambientTotal: number;
+    nearbyAmbient: number;
+    anchorCount: number;
+  } {
+    let ambientTotal = 0;
+    let nearbyAmbient = 0;
+    for (const n of this.npcs) {
+      if (n.spec.role !== 'pedestrian') continue;
+      ambientTotal++;
+      if (Math.hypot(n.x - playerX, n.z - playerZ) <= 95) {
+        nearbyAmbient++;
+      }
+    }
+    return {
+      totalNpcs: this.npcs.length,
+      ambientTotal,
+      nearbyAmbient,
+      anchorCount: this.regionalAnchors.length,
+    };
+  }
+
+  private streamRegionalPedestrians(playerX: number, playerZ: number, timePhase: TimePhase): void {
+    if (this.regionalAnchors.length === 0) return;
+
+    const currentDistrict = getDistrictKindAt(playerX, playerZ);
+    const targetLocalCap = DISTRICT_LOCAL_CAP[currentDistrict][timePhase];
+
+    let nearbyAmbient = 0;
+    const distantIdlePool: NPCEntity[] = [];
+
+    for (const npc of this.npcs) {
+      if (npc.spec.role !== 'pedestrian' || npc.isCompanion) continue;
+      const dist = Math.hypot(npc.x - playerX, npc.z - playerZ);
+      if (dist <= 96) {
+        nearbyAmbient++;
+      } else if (
+        dist > 108 &&
+        npc.isAlive() &&
+        npc.state !== 'Combat' &&
+        npc.state !== 'Fleeing' &&
+        npc.state !== 'Talking' &&
+        npc.state !== 'RidingVehicle' &&
+        npc.state !== 'EnteringVehicle'
+      ) {
+        distantIdlePool.push(npc);
+      }
+    }
+
+    if (nearbyAmbient >= targetLocalCap || distantIdlePool.length === 0) return;
+
+    const candidateAnchors: Array<{ anchor: RegionalNpcAnchor; weight: number }> = [];
+    for (const anchor of this.regionalAnchors) {
+      const dist = Math.hypot(anchor.x - playerX, anchor.z - playerZ);
+      if (dist < 24 || dist > 94) continue;
+
+      let occupied = false;
+      for (const npc of this.npcs) {
+        if (Math.hypot(npc.x - anchor.x, npc.z - anchor.z) < 5.5) {
+          occupied = true;
+          break;
+        }
+      }
+      if (occupied) continue;
+
+      const weight = ANCHOR_PHASE_WEIGHT[anchor.district][timePhase];
+      candidateAnchors.push({ anchor, weight });
+    }
+
+    if (candidateAnchors.length === 0) return;
+
+    const needed = Math.min(6, targetLocalCap - nearbyAmbient, distantIdlePool.length, candidateAnchors.length);
+    let visualSwaps = 0;
+    for (let k = 0; k < needed; k++) {
+      let totalW = 0;
+      for (const c of candidateAnchors) totalW += c.weight;
+      if (totalW <= 0) break;
+
+      let pick = Math.random() * totalW;
+      let chosenIdx = 0;
+      for (let i = 0; i < candidateAnchors.length; i++) {
+        pick -= candidateAnchors[i].weight;
+        if (pick <= 0) {
+          chosenIdx = i;
+          break;
+        }
+      }
+
+      const [chosen] = candidateAnchors.splice(chosenIdx, 1);
+      const pooledNpc = distantIdlePool.pop();
+      if (!pooledNpc || !chosen) break;
+
+      if (visualSwaps < 2 && pooledNpc.currentDistrict !== chosen.anchor.district) {
+        const nextApp = createDistrictPedestrianAppearance(
+          pooledNpc.spec.id,
+          pooledNpc.spec.name,
+          chosen.anchor.district,
+          pooledNpc.spec.personality,
+          Math.floor(Math.random() * 1000) + k * 37,
+          timePhase,
+        );
+        const rebuilt = this.appearanceBuilder.build(nextApp);
+        pooledNpc.replaceVisualMesh(rebuilt, nextApp, this.scene);
+        visualSwaps++;
+      }
+
+      const safe = this.findSafeSpawnSpot(chosen.anchor.x, chosen.anchor.y, chosen.anchor.z);
+      const idlePreferred =
+        chosen.anchor.behavior === 'stand_chat' ||
+        chosen.anchor.behavior === 'bench_linger' ||
+        chosen.anchor.behavior === 'club_queue' ||
+        chosen.anchor.behavior === 'worker_idle';
+      const radius = idlePreferred ? 4.5 : 12;
+      pooledNpc.relocateToAnchor(
+        safe.x,
+        safe.y,
+        safe.z,
+        chosen.anchor.yaw ?? Math.random() * Math.PI * 2 - Math.PI,
+        radius,
+        idlePreferred,
+      );
+    }
   }
 
   private findSafeSpawnSpot(x: number, y: number, z: number): { x: number; y: number; z: number } {
@@ -264,6 +390,9 @@ export class NPCManager {
     const adjusted: NPCSpawnSpec = { ...spec, x: safe.x, y: safe.y, z: safe.z };
     const built = this.appearanceBuilder.build(adjusted.appearance);
     const entity = new NPCEntity(adjusted, built, this.physics, this.scene);
+    const bootDist = Math.hypot(adjusted.x, adjusted.z - 19);
+    entity.mesh.root.visible = adjusted.role !== 'pedestrian' || bootDist <= 68;
+    entity.updateVisualLod(bootDist);
     this.npcs.push(entity);
     return entity;
   }
@@ -271,9 +400,10 @@ export class NPCManager {
   public spawnPoliceOfficer(x: number, y: number, z: number): NPCEntity {
     this.policeSeq += 1;
     const id = `police-${this.policeSeq}`;
+    const copName = `Officer #${this.policeSeq}`;
     const spec: NPCSpawnSpec = {
       id,
-      name: `Officer #${this.policeSeq}`,
+      name: copName,
       role: 'police',
       personality: 'cop',
       x,
@@ -285,23 +415,7 @@ export class NPCManager {
       patrolRadius: 24,
       walkSpeed: 2.5,
       maxHealth: 120,
-      appearance: {
-        id,
-        name: `Officer #${this.policeSeq}`,
-        role: 'police',
-        personality: 'cop',
-        heightScale: 1.03,
-        bulkScale: 1.06,
-        shoulderScale: 1.08,
-        skinColor: SKIN_TONES[this.policeSeq % SKIN_TONES.length],
-        hairColor: 0x18181b,
-        shirtColor: 0x1e3554,
-        pantsColor: 0x182538,
-        shoeColor: 0x141518,
-        patternedShirt: 'police',
-        badgeColor: 0xf2c144,
-        hasShades: this.policeSeq % 2 === 0,
-      },
+      appearance: createPoliceAppearance(id, copName, this.policeSeq),
     };
     const cop = this.spawnFromSpec(spec);
     cop.state = 'Combat';
@@ -318,6 +432,7 @@ export class NPCManager {
     const dx = vehicle.x - rightX * (vehicle.spec.halfWidth + 1.0);
     const dz = vehicle.z - rightZ * (vehicle.spec.halfWidth + 1.0);
     const id = `ejected-driver-${this.policeSeq}`;
+    const driverDistrict = getDistrictKindAt(dx, dz);
     const spec: NPCSpawnSpec = {
       id,
       name: 'Startled Driver',
@@ -332,20 +447,13 @@ export class NPCManager {
       patrolRadius: 12,
       walkSpeed: 2.1,
       maxHealth: 85,
-      appearance: {
+      appearance: createDistrictPedestrianAppearance(
         id,
-        name: 'Startled Driver',
-        role: 'pedestrian',
-        personality: 'nervous',
-        heightScale: 1.0,
-        bulkScale: 1.0,
-        shoulderScale: 1.0,
-        skinColor: SKIN_TONES[this.policeSeq % SKIN_TONES.length],
-        hairColor: HAIR_COLORS[this.policeSeq % HAIR_COLORS.length],
-        shirtColor: SHIRT_COLORS[this.policeSeq % SHIRT_COLORS.length],
-        pantsColor: PANTS_COLORS[this.policeSeq % PANTS_COLORS.length],
-        shoeColor: 0x22252c,
-      },
+        'Startled Driver',
+        driverDistrict,
+        'nervous',
+        this.policeSeq * 13 + 7,
+      ),
     };
     const ped = this.spawnFromSpec(spec);
     ped.triggerFlee(vehicle.x, vehicle.z, 'HEY!! Somebody just boosted my ride!!');
@@ -540,6 +648,7 @@ export class NPCManager {
     talkingNpcId: string | null,
     vehicles: readonly Vehicle[],
     wantedLevel: number,
+    timePhase: TimePhase = 'DAY',
   ): NPCFrameEvents {
     let playerHitDamage = 0;
     let playerHitByCop = false;
@@ -549,6 +658,18 @@ export class NPCManager {
     if (this.chatCheckTimer <= 0) {
       this.chatCheckTimer = 3.5;
       this.triggerAmbientPedestrianInteraction(playerX, playerZ);
+    }
+
+    // Stream distant pooled pedestrians into nearby district/time-weighted sidewalk anchors
+    if (Math.hypot(playerX - this.lastStreamX, playerZ - this.lastStreamZ) > 36) {
+      this.regionalPoolTimer = 0;
+      this.lastStreamX = playerX;
+      this.lastStreamZ = playerZ;
+    }
+    this.regionalPoolTimer -= dt;
+    if (this.regionalPoolTimer <= 0) {
+      this.regionalPoolTimer = 0.5;
+      this.streamRegionalPedestrians(playerX, playerZ, timePhase);
     }
 
     // Check speeding vehicle proximity & physical vehicle impacts
@@ -580,7 +701,15 @@ export class NPCManager {
           const fwdDist = dx * fwdX + dz * fwdZ;
           const sideDist = Math.abs(dx * rightX + dz * rightZ);
           if (fwdDist > 0.5 && fwdDist < 7.5 && sideDist < 3.1 && npc.state !== 'Fleeing' && npc.state !== 'Combat') {
-            npc.triggerFlee(v.x, v.z, 'Whoa! Watch where you’re driving!!');
+            if (npc.spec.role === 'special') {
+              npc.state = 'Reacting';
+              npc.stateTimer = 1.6;
+              if (npc.barkTimer <= 0) {
+                npc.setBark('Whoa—watch where you’re driving!', 2.2);
+              }
+            } else {
+              npc.triggerFlee(v.x, v.z, 'Whoa! Watch where you’re driving!!');
+            }
           }
         }
       }
@@ -634,11 +763,12 @@ export class NPCManager {
       // Distance-tiered visibility culling & AI step throttling for distant NPCs
       const highPriority =
         npc.isCompanion || npc.spec.role === 'police' || npc.state === 'Combat' || npc.spec.role === 'special';
-      if (!highPriority && distToPlayer > 92) {
+      if (!highPriority && distToPlayer > 68) {
         npc.mesh.root.visible = false;
         continue;
       }
       npc.mesh.root.visible = true;
+      npc.updateVisualLod(distToPlayer);
 
       let stepDt = dt;
       if (!highPriority && distToPlayer > 42) {
@@ -726,8 +856,18 @@ export class NPCManager {
         );
         horizSpeed = res.horizSpeed;
         if (npc.stateTimer <= 0 && distToPlayer > 18) {
-          npc.state = 'Idle';
-          npc.stateTimer = 2.0;
+          if (
+            npc.spec.role === 'special' &&
+            Math.hypot(npc.x - npc.spec.homeX, npc.z - npc.spec.homeZ) > 10
+          ) {
+            npc.state = 'Wandering';
+            npc.targetX = npc.spec.homeX;
+            npc.targetZ = npc.spec.homeZ;
+            npc.stateTimer = 8.0;
+          } else {
+            npc.state = 'Idle';
+            npc.stateTimer = 2.0;
+          }
         }
       } else if (npc.state === 'Reacting') {
         npc.faceTowards(playerX, playerZ, stepDt, 6);

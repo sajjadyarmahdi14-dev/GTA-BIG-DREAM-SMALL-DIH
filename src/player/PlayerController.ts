@@ -132,6 +132,15 @@ export class PlayerController {
     this.syncVisualPosition();
   }
 
+  public teleportTo(x: number, feetY: number, z: number, yaw = this.facingYaw): void {
+    this.pos.set(x, feetY + CAPSULE_BOTTOM_OFFSET, z);
+    this.vel.set(0, 0, 0);
+    this.facingYaw = yaw;
+    this.grounded = true;
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
+    this.syncVisualPosition();
+  }
+
   public getForwardVector(): { x: number; z: number } {
     return {
       x: -Math.sin(this.facingYaw),
@@ -157,8 +166,19 @@ export class PlayerController {
     return false;
   }
 
+  public onMoneyChange?: (money: number) => void;
+
   public addMoney(delta: number): void {
     this.money = Math.max(0, this.money + Math.round(delta));
+    this.onMoneyChange?.(this.money);
+  }
+
+  public setMoney(amount: number): void {
+    this.money = Math.max(0, Math.round(amount));
+  }
+
+  public getMoney(): number {
+    return this.money;
   }
 
   public getCameraTarget(out: THREE.Vector3): THREE.Vector3 {

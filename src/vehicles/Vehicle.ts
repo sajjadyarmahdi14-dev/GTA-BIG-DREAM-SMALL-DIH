@@ -135,6 +135,29 @@ export class Vehicle {
     return Math.hypot(this.velX, this.velZ);
   }
 
+  public teleportPose(x: number, y: number, z: number, yaw: number): void {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.yaw = yaw;
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.steerAngle = 0;
+    this.pitchOffset = 0;
+    this.rollOffset = 0;
+    this.eulerTmp.set(0, this.yaw, 0, 'YXZ');
+    this.quatTmp.setFromEuler(this.eulerTmp);
+    this.body.setTranslation({ x: this.x, y: this.y + this.spec.halfHeight, z: this.z }, true);
+    this.body.setRotation(
+      { x: this.quatTmp.x, y: this.quatTmp.y, z: this.quatTmp.z, w: this.quatTmp.w },
+      true,
+    );
+    this.syncTransforms();
+  }
+
   public isFullForPassenger(): boolean {
     return this.maxPassengers <= 0 || this.passengerId !== null;
   }

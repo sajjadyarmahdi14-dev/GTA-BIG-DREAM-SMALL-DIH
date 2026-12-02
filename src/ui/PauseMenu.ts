@@ -1,5 +1,5 @@
 import type { SettingsManager } from '../core/Settings.ts';
-import type { QualityTier, TouchControlsMode } from '../core/Types.ts';
+import type { QualityTier, TimeOfDayMode, TouchControlsMode } from '../core/Types.ts';
 
 export class PauseMenu {
   private root: HTMLElement;
@@ -10,9 +10,13 @@ export class PauseMenu {
   private invertYInput: HTMLInputElement;
   private qualitySelect: HTMLSelectElement;
   private touchSelect: HTMLSelectElement;
+  private timeSelect: HTMLSelectElement;
   private perfHudInput: HTMLInputElement;
   private resumeBtn: HTMLButtonElement;
   private respawnBtn: HTMLButtonElement;
+  private resetStoryBtn: HTMLButtonElement;
+  private missionSummaryEl: HTMLElement;
+  private onGetMissionSummary?: () => string;
 
   private settings: SettingsManager;
 
@@ -21,10 +25,13 @@ export class PauseMenu {
     callbacks: {
       onResume: () => void;
       onRespawn: () => void;
+      onResetStory?: () => void;
+      getMissionSummary?: () => string;
       onInteractionSound?: () => void;
     },
   ) {
     this.settings = settings;
+    this.onGetMissionSummary = callbacks.getMissionSummary;
     this.root = this.requireEl('pause-menu');
     this.sensInput = this.requireEl('setting-sensitivity') as HTMLInputElement;
     this.sensVal = this.requireEl('val-sensitivity');
@@ -33,9 +40,12 @@ export class PauseMenu {
     this.invertYInput = this.requireEl('setting-invert-y') as HTMLInputElement;
     this.qualitySelect = this.requireEl('setting-quality') as HTMLSelectElement;
     this.touchSelect = this.requireEl('setting-touch') as HTMLSelectElement;
+    this.timeSelect = this.requireEl('setting-time-of-day') as HTMLSelectElement;
     this.perfHudInput = this.requireEl('setting-perf-hud') as HTMLInputElement;
     this.resumeBtn = this.requireEl('btn-resume') as HTMLButtonElement;
     this.respawnBtn = this.requireEl('btn-respawn') as HTMLButtonElement;
+    this.resetStoryBtn = this.requireEl('btn-reset-save') as HTMLButtonElement;
+    this.missionSummaryEl = this.requireEl('pause-mission-summary');
 
     this.syncFromSettings();
 
@@ -66,6 +76,11 @@ export class PauseMenu {
       this.settings.update({ touchControls: this.touchSelect.value as TouchControlsMode });
     });
 
+    this.timeSelect.addEventListener('change', () => {
+      callbacks.onInteractionSound?.();
+      this.settings.update({ timeOfDay: this.timeSelect.value as TimeOfDayMode });
+    });
+
     this.perfHudInput.addEventListener('change', () => {
       callbacks.onInteractionSound?.();
       this.settings.update({ showPerfHud: this.perfHudInput.checked });
@@ -80,6 +95,12 @@ export class PauseMenu {
       callbacks.onInteractionSound?.();
       callbacks.onRespawn();
       callbacks.onResume();
+    });
+
+    this.resetStoryBtn.addEventListener('click', () => {
+      callbacks.onInteractionSound?.();
+      callbacks.onResetStory?.();
+      this.syncFromSettings();
     });
   }
 
@@ -101,7 +122,11 @@ export class PauseMenu {
     this.invertYInput.checked = s.invertY;
     this.qualitySelect.value = s.quality;
     this.touchSelect.value = s.touchControls;
+    this.timeSelect.value = s.timeOfDay;
     this.perfHudInput.checked = s.showPerfHud;
+    if (this.onGetMissionSummary) {
+      this.missionSummaryEl.textContent = this.onGetMissionSummary();
+    }
   }
 
   public setVisible(visible: boolean): void {

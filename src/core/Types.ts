@@ -2,9 +2,22 @@ export type QualityTier = 'high' | 'medium' | 'low';
 
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 
+export type TimeOfDayMode = 'auto' | 'day' | 'evening' | 'night';
+
+export type TimePhase = 'DAY' | 'EVENING' | 'NIGHT';
+
 export type SurfaceType = 'ASPHALT' | 'SIDEWALK' | 'GRASS' | 'PLAZA' | 'PROP';
 
 export type MovementState = 'IDLE' | 'WALK' | 'SPRINT' | 'AIR';
+
+export type DistrictKind =
+  | 'downtown'
+  | 'residential'
+  | 'commercial'
+  | 'industrial'
+  | 'nightlife'
+  | 'suburbs'
+  | 'park';
 
 export interface GameSettings {
   mouseSensitivity: number;
@@ -12,6 +25,7 @@ export interface GameSettings {
   invertY: boolean;
   quality: QualityTier;
   touchControls: TouchControlsMode;
+  timeOfDay: TimeOfDayMode;
   showPerfHud: boolean;
 }
 
@@ -41,21 +55,51 @@ export interface MiniMapRect {
   z: number;
   width: number;
   depth: number;
-  kind: 'road' | 'block' | 'building' | 'park' | 'water' | 'plaza';
+  kind:
+    | 'road'
+    | 'block'
+    | 'building'
+    | 'park'
+    | 'water'
+    | 'plaza'
+    | 'commercial'
+    | 'residential'
+    | 'industrial'
+    | 'nightlife'
+    | 'suburbs';
+}
+
+export interface MiniMapLandmark {
+  name: string;
+  x: number;
+  z: number;
+  kind: DistrictKind;
 }
 
 export interface DistrictZone {
   name: string;
+  kind: DistrictKind;
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
 }
 
+export interface RegionalNpcAnchor {
+  x: number;
+  y: number;
+  z: number;
+  yaw?: number;
+  district: DistrictKind;
+  behavior: 'walk' | 'stand_chat' | 'bench_linger' | 'club_queue' | 'worker_idle' | 'park_stroll';
+}
+
 export interface WorldBlueprint {
   worldHalfExtent: number;
   miniMapRects: MiniMapRect[];
+  miniMapLandmarks: MiniMapLandmark[];
   districts: DistrictZone[];
+  npcAnchors: RegionalNpcAnchor[];
   spawnPoint: { x: number; y: number; z: number; yaw: number };
 }
 

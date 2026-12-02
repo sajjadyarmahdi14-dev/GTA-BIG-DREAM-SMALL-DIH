@@ -50,6 +50,9 @@ export interface WorldTextures {
   stuccoFacade: THREE.CanvasTexture;
   brickFacade: THREE.CanvasTexture;
   glassFacade: THREE.CanvasTexture;
+  stuccoEmissive: THREE.CanvasTexture;
+  brickEmissive: THREE.CanvasTexture;
+  glassEmissive: THREE.CanvasTexture;
   industrialFacade: THREE.CanvasTexture;
   woodCrate: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
@@ -75,6 +78,9 @@ export class TextureFactory {
     const stuccoFacade = track(this.createWindowFacadeTexture('#c9b08e', '#9c8364', 101));
     const brickFacade = track(this.createBrickFacadeTexture(202));
     const glassFacade = track(this.createGlassOfficeTexture(303));
+    const stuccoEmissive = track(this.createWindowEmissiveMask(4, 4, 22, 24, 44, 46, 1101, 0.56));
+    const brickEmissive = track(this.createWindowEmissiveMask(4, 4, 24, 22, 48, 44, 1202, 0.52));
+    const glassEmissive = track(this.createGlassEmissiveMask(6, 6, 1303));
     const industrialFacade = track(this.createIndustrialTexture(404));
     const woodCrate = track(this.createCrateTexture(505));
     const concrete = track(this.createConcreteTexture(606));
@@ -91,6 +97,9 @@ export class TextureFactory {
       stuccoFacade,
       brickFacade,
       glassFacade,
+      stuccoEmissive,
+      brickEmissive,
+      glassEmissive,
       industrialFacade,
       woodCrate,
       concrete,
@@ -508,5 +517,88 @@ export class TextureFactory {
       ctx.fillRect(rand() * size, rand() * size, 3, 14 + rand() * 18);
     }
     return finalizeTexture(canvas, 1, 2);
+  }
+
+  private static createWindowEmissiveMask(
+    cols: number,
+    rows: number,
+    padX512: number,
+    padY512: number,
+    insetW512: number,
+    insetH512: number,
+    seed: number,
+    litChance: number,
+  ): THREE.CanvasTexture {
+    const size = 256;
+    const scale = size / 512;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const rand = mulberry32(seed);
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+
+    const cellW = size / cols;
+    const cellH = size / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (rand() > litChance) continue;
+        const wx = c * cellW + padX512 * scale;
+        const wy = r * cellH + padY512 * scale;
+        const ww = cellW - insetW512 * scale;
+        const wh = cellH - insetH512 * scale;
+
+        const warmth = rand();
+        ctx.fillStyle =
+          warmth > 0.72
+            ? '#ffe6a8'
+            : warmth > 0.35
+              ? '#ffc56b'
+              : '#cfe4ff';
+        ctx.fillRect(wx, wy, ww, wh);
+
+        // Dark mullion silhouette inside lit window
+        ctx.fillStyle = '#181410';
+        ctx.fillRect(wx + ww * 0.5 - 1, wy, 2, wh);
+        ctx.fillRect(wx, wy + wh * 0.52, ww, 2);
+      }
+    }
+
+    return finalizeTexture(canvas, 1, 1);
+  }
+
+  private static createGlassEmissiveMask(
+    cols: number,
+    rows: number,
+    seed: number,
+  ): THREE.CanvasTexture {
+    const size = 256;
+    const scale = size / 512;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const rand = mulberry32(seed);
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+
+    const cw = size / cols;
+    const ch = size / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (rand() > 0.64) continue;
+        const x = c * cw + 4 * scale;
+        const y = r * ch + 4 * scale;
+        const w = cw - 8 * scale;
+        const h = ch - 16 * scale;
+        const tone = rand();
+        ctx.fillStyle =
+          tone > 0.65
+            ? '#ffd789'
+            : tone > 0.3
+              ? '#b7e6ff'
+              : '#ffe8b8';
+        ctx.fillRect(x, y, w, h);
+      }
+    }
+
+    return finalizeTexture(canvas, 1, 1);
   }
 }

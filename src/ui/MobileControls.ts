@@ -123,10 +123,13 @@ export class MobileControls {
     this.btnEnterCar.classList.toggle('hidden', !canEnter || this.driving);
   }
 
-  public setCanTalk(canTalk: boolean, speakerName?: string): void {
+  public setCanTalk(canTalk: boolean, speakerName?: string, isMission = false): void {
     this.btnTalk.classList.toggle('hidden', !canTalk || this.driving);
+    this.btnTalk.classList.toggle('is-mission', isMission);
     if (speakerName) {
-      this.btnTalk.textContent = `TALK: ${speakerName.toUpperCase()}`;
+      this.btnTalk.textContent = isMission
+        ? speakerName.toUpperCase()
+        : `TALK: ${speakerName.toUpperCase()}`;
     }
   }
 

@@ -1,4 +1,5 @@
 import type { PlayerTelemetry, WorldBlueprint } from '../core/Types.ts';
+import type { MissionRadarMarker } from '../missions/MissionTypes.ts';
 import type { NPCMiniMapMarker } from '../npcs/NPCManager.ts';
 import type { DrivingTelemetry } from '../vehicles/VehicleTypes.ts';
 import { MiniMap, type MiniMapVehicleMarker } from './MiniMap.ts';
@@ -14,6 +15,7 @@ export class HUD {
   private staminaFill: HTMLElement;
   private staminaText: HTMLElement;
   private districtEl: HTMLElement;
+  private timeEl: HTMLElement;
   private speedEl: HTMLElement;
   private coordsEl: HTMLElement;
   private surfaceEl: HTMLElement;
@@ -42,8 +44,16 @@ export class HUD {
 
   private lastCoords = '';
   private lastDistrict = '';
+  private lastTimeText = '';
   private lastSurface = '';
   private lastSpeedLine = '';
+  private lastMoney = -1;
+  private lastHp = -1;
+  private lastStam = -1;
+  private lastInteractKey = '';
+  private lastTalkKey = '';
+  private lastWantedKey = '';
+  private lastBarkKey = '';
   private lastDrivingMode = false;
   private pointerLocked = false;
 
@@ -60,6 +70,7 @@ export class HUD {
     this.staminaFill = this.requireEl('hud-stamina-fill');
     this.staminaText = this.requireEl('hud-stamina-text');
     this.districtEl = this.requireEl('hud-district');
+    this.timeEl = this.requireEl('hud-time');
     this.speedEl = this.requireEl('hud-speed');
     this.coordsEl = this.requireEl('hud-coords');
     this.surfaceEl = this.requireEl('hud-surface');
@@ -143,8 +154,11 @@ export class HUD {
   }
 
   public setInteractionPrompt(vehicleName: string | null): void {
-    if (vehicleName && !this.lastDrivingMode) {
-      this.promptVehicleName.textContent = vehicleName;
+    const next = vehicleName && !this.lastDrivingMode ? vehicleName : '';
+    if (next === this.lastInteractKey) return;
+    this.lastInteractKey = next;
+    if (next) {
+      this.promptVehicleName.textContent = next;
       this.interactionPrompt.classList.remove('hidden');
     } else {
       this.interactionPrompt.classList.add('hidden');
@@ -152,8 +166,11 @@ export class HUD {
   }
 
   public setTalkPrompt(npcName: string | null): void {
-    if (npcName && !this.lastDrivingMode) {
-      this.promptTalkName.textContent = npcName;
+    const next = npcName && !this.lastDrivingMode ? npcName : '';
+    if (next === this.lastTalkKey) return;
+    this.lastTalkKey = next;
+    if (next) {
+      this.promptTalkName.textContent = next;
       this.talkPrompt.classList.remove('hidden');
     } else {
       this.talkPrompt.classList.add('hidden');
@@ -161,6 +178,9 @@ export class HUD {
   }
 
   public setWantedState(level: number, evading: boolean): void {
+    const key = level <= 0 ? '0' : `${level}:${evading ? 1 : 0}`;
+    if (key === this.lastWantedKey) return;
+    this.lastWantedKey = key;
     if (level <= 0) {
       this.wantedRow.classList.add('hidden');
       this.wantedRow.classList.remove('is-evading');
@@ -173,6 +193,9 @@ export class HUD {
   }
 
   public setBarkBanner(bark: { speaker: string; text: string } | null): void {
+    const key = bark ? `${bark.speaker}:${bark.text}` : '';
+    if (key === this.lastBarkKey) return;
+    this.lastBarkKey = key;
     if (!bark) {
       this.barkToast.classList.add('hidden');
       return;
@@ -189,6 +212,8 @@ export class HUD {
     fps: number,
     vehicles: readonly MiniMapVehicleMarker[] = [],
     npcs: readonly NPCMiniMapMarker[] = [],
+    missionMarker: MissionRadarMarker | null = null,
+    timeLabel = '15:30 • DAY',
   ): void {
     const isDriving = driving !== null;
     if (isDriving !== this.lastDrivingMode) {
@@ -202,21 +227,42 @@ export class HUD {
       this.refreshControlsBanner();
     }
 
-    this.moneyEl.textContent = `$${telemetry.money.toLocaleString()}`;
+    const cash = Math.round(telemetry.money);
+    if (cash !== this.lastMoney) {
+      const gained = this.lastMoney >= 0 && cash > this.lastMoney;
+      this.lastMoney = cash;
+      this.moneyEl.textContent = `$${cash.toLocaleString()}`;
+      if (gained) {
+        this.moneyEl.classList.remove('is-gain');
+        void this.moneyEl.offsetWidth;
+        this.moneyEl.classList.add('is-gain');
+      }
+    }
 
     const hp = Math.round(telemetry.health);
-    this.healthFill.style.width = `${hp}%`;
-    this.healthText.textContent = String(hp);
+    if (hp !== this.lastHp) {
+      this.lastHp = hp;
+      this.healthFill.style.width = `${hp}%`;
+      this.healthText.textContent = String(hp);
+    }
 
     if (!isDriving) {
       const stam = Math.round(telemetry.stamina);
-      this.staminaFill.style.width = `${stam}%`;
-      this.staminaText.textContent = String(stam);
+      if (stam !== this.lastStam) {
+        this.lastStam = stam;
+        this.staminaFill.style.width = `${stam}%`;
+        this.staminaText.textContent = String(stam);
+      }
     }
 
     if (telemetry.district !== this.lastDistrict) {
       this.lastDistrict = telemetry.district;
       this.districtEl.textContent = telemetry.district;
+    }
+
+    if (timeLabel !== this.lastTimeText) {
+      this.lastTimeText = timeLabel;
+      this.timeEl.textContent = timeLabel;
     }
 
     const speedLine = isDriving
@@ -266,6 +312,6 @@ export class HUD {
       }
     }
 
-    this.miniMap.render(telemetry.x, telemetry.z, telemetry.yaw, cameraYaw, vehicles, npcs);
+    this.miniMap.render(telemetry.x, telemetry.z, telemetry.yaw, cameraYaw, vehicles, npcs, missionMarker, isDriving);
   }
 }

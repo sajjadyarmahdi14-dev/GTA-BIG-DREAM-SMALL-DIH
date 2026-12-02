@@ -31,6 +31,8 @@ export class VehicleMeshBuilder {
   private darkTrimMat: THREE.MeshStandardMaterial;
   private chromeMat: THREE.MeshStandardMaterial;
   private headlightMat: THREE.MeshStandardMaterial;
+  private taxiSignMat: THREE.MeshStandardMaterial;
+  private cargoBoxMat: THREE.MeshStandardMaterial;
   private plateMat: THREE.MeshStandardMaterial;
   private bedMat: THREE.MeshStandardMaterial;
 
@@ -73,12 +75,27 @@ export class VehicleMeshBuilder {
         roughness: 0.2,
       }),
     );
+    this.taxiSignMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe27a,
+        emissive: 0xffb829,
+        emissiveIntensity: 0.85,
+        roughness: 0.3,
+      }),
+    );
+    this.cargoBoxMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd8dce0, roughness: 0.72 }),
+    );
     this.plateMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xe6dec8, roughness: 0.65 }),
     );
     this.bedMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.9 }),
     );
+  }
+
+  public getHeadlightMaterial(): THREE.MeshStandardMaterial {
+    return this.headlightMat;
   }
 
   private trackMat<T extends THREE.Material>(m: T): T {
@@ -226,12 +243,15 @@ export class VehicleMeshBuilder {
     const wr = spec.wheelRadius;
     const clearance = wr * 0.62;
 
-    if (spec.kind === 'sedan') {
+    if (spec.kind === 'sedan' || spec.kind === 'taxi') {
       // Lower body chassis + sculpted hood & trunk
       this.addBox(bodyGroup, w - 0.06, 0.56, l - 0.14, 0, clearance + 0.28, 0, paintMat);
       if (isPolice) {
         // White police doors & roof
         this.addBox(bodyGroup, w - 0.02, 0.48, 1.85, 0, clearance + 0.32, 0.08, doorWhiteMat);
+      } else if (spec.kind === 'taxi') {
+        // Side dark cab stripe
+        this.addBox(bodyGroup, w - 0.01, 0.14, l * 0.62, 0, clearance + 0.34, 0.05, this.darkTrimMat, false);
       }
       this.addBox(bodyGroup, w - 0.2, 0.16, 1.35, 0, clearance + 0.6, -1.25, paintMat);
       this.addBox(bodyGroup, w - 0.22, 0.12, 1.05, 0, clearance + 0.58, 1.45, paintMat);
@@ -246,6 +266,9 @@ export class VehicleMeshBuilder {
       this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, -l / 2 + 0.04, isPolice ? this.darkTrimMat : this.chromeMat);
       this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, l / 2 - 0.04, this.chromeMat);
       this.addBox(bodyGroup, w * 0.46, 0.22, 0.08, 0, clearance + 0.36, -l / 2 + 0.04, this.darkTrimMat, false);
+      if (spec.kind === 'taxi') {
+        this.addBox(bodyGroup, 0.52, 0.18, 0.24, 0, clearance + 1.12, 0.02, this.taxiSignMat, false);
+      }
       if (isPolice) {
         // Front pushbar & roof red/blue lightbar
         this.addBox(bodyGroup, w * 0.54, 0.34, 0.14, 0, clearance + 0.36, -l / 2 - 0.04, this.darkTrimMat);
@@ -306,6 +329,25 @@ export class VehicleMeshBuilder {
       spare.position.set(0, clearance + 0.68, l / 2 + 0.08);
       spare.castShadow = true;
       bodyGroup.add(spare);
+    } else if (spec.kind === 'truck') {
+      // Heavy Industrial Box Freight Truck
+      this.addBox(bodyGroup, w - 0.12, 0.48, l - 0.12, 0, clearance + 0.24, 0, this.darkTrimMat);
+      this.addBox(bodyGroup, w - 0.06, 0.2, 0.26, 0, clearance + 0.14, -l / 2 + 0.06, this.chromeMat);
+      this.addBox(bodyGroup, w - 0.06, 0.22, 0.28, 0, clearance + 0.16, l / 2 - 0.06, this.darkTrimMat);
+      // Forward painted cab
+      this.addBox(bodyGroup, w - 0.16, 0.85, 1.85, 0, clearance + 0.85, -l / 2 + 1.02, paintMat);
+      this.addOpenCabin(bodyGroup, w - 0.16, -l / 2 + 1.1, 1.65, clearance + 1.25, 0.56, paintMat);
+      this.addBox(bodyGroup, w - 0.34, 0.5, 0.22, 0, clearance + 1.48, -l / 2 + 0.3, this.glassMat, false, -0.2);
+      // Dual heavy mirrors
+      this.addBox(bodyGroup, 0.14, 0.32, 0.16, -w / 2 - 0.04, clearance + 1.38, -l / 2 + 0.55, this.darkTrimMat, false);
+      this.addBox(bodyGroup, 0.14, 0.32, 0.16, w / 2 + 0.04, clearance + 1.38, -l / 2 + 0.55, this.darkTrimMat, false);
+      // Enclosed white cargo container box behind cab
+      const cargoLen = l - 2.15;
+      const cargoZ = 0.92;
+      this.addBox(bodyGroup, w, 1.85, cargoLen, 0, clearance + 1.4, cargoZ, this.cargoBoxMat);
+      this.addBox(bodyGroup, w + 0.04, 0.12, cargoLen + 0.04, 0, clearance + 2.34, cargoZ, this.darkTrimMat, false);
+      this.addBox(bodyGroup, 0.16, 0.12, 0.08, -0.55, clearance + 2.28, cargoZ - cargoLen / 2 - 0.02, this.taxiSignMat, false);
+      this.addBox(bodyGroup, 0.16, 0.12, 0.08, 0.55, clearance + 2.28, cargoZ - cargoLen / 2 - 0.02, this.taxiSignMat, false);
     } else {
       // Pickup truck: front cab + recessed rear cargo bed
       this.addBox(bodyGroup, w - 0.06, 0.56, l - 0.14, 0, clearance + 0.28, 0, paintMat);

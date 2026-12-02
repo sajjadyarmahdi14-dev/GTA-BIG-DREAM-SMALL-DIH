@@ -1,4 +1,4 @@
-export type VehicleKind = 'sedan' | 'sports' | 'suv' | 'pickup';
+export type VehicleKind = 'sedan' | 'sports' | 'suv' | 'pickup' | 'taxi' | 'truck';
 
 export interface VehicleHandlingSpec {
   kind: VehicleKind;
@@ -116,6 +116,52 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 7.2,
     cameraHeight: 2.05,
     massFactor: 1.28,
+  },
+  taxi: {
+    kind: 'taxi',
+    displayName: 'Metro Cab',
+    halfWidth: 0.96,
+    halfHeight: 0.72,
+    halfLength: 2.22,
+    wheelRadius: 0.34,
+    wheelBase: 2.68,
+    trackWidth: 1.72,
+    topSpeed: 29.5,
+    boostTopSpeed: 36,
+    reverseSpeed: 11.5,
+    acceleration: 16,
+    brakePower: 35,
+    coastDecel: 5.4,
+    maxSteerAngle: 0.54,
+    turnRate: 2.45,
+    lateralGrip: 9.5,
+    driftGrip: 2.65,
+    cameraDistance: 6.4,
+    cameraHeight: 1.85,
+    massFactor: 1.02,
+  },
+  truck: {
+    kind: 'truck',
+    displayName: 'Southport Freight',
+    halfWidth: 1.14,
+    halfHeight: 1.32,
+    halfLength: 3.15,
+    wheelRadius: 0.44,
+    wheelBase: 3.7,
+    trackWidth: 2.02,
+    topSpeed: 21.5,
+    boostTopSpeed: 26,
+    reverseSpeed: 8.5,
+    acceleration: 9.8,
+    brakePower: 26,
+    coastDecel: 5.2,
+    maxSteerAngle: 0.44,
+    turnRate: 1.65,
+    lateralGrip: 7.5,
+    driftGrip: 2.1,
+    cameraDistance: 8.6,
+    cameraHeight: 2.65,
+    massFactor: 2.15,
   },
 };
 

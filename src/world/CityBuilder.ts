@@ -3,6 +3,13 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { SurfaceType, WorldBlueprint } from '../core/Types.ts';
 import { batchGroupMeshes } from './GeometryBatcher.ts';
 import type { WorldTextures } from './TextureFactory.ts';
+import type { NightEmissiveTargets } from './TimeOfDaySystem.ts';
+import {
+  buildExpandedDistrictBlock,
+  buildOuterSuburbRimLots,
+  type CityBlockContext,
+  type StructuredBuildingSpec,
+} from './DistrictBlocks.ts';
 import {
   BLOCK_CENTERS,
   BLOCK_SIZE,
@@ -10,26 +17,13 @@ import {
   ROAD_TOP_Y,
   ROAD_WIDTH,
   SIDEWALK_TOP_Y,
+  URBAN_GRID_EXTENT,
   WORLD_HALF_EXTENT,
   createInitialBlueprint,
+  getBlockDistrictKind,
 } from './WorldMapData.ts';
 
 type FacadeKind = 'stucco' | 'brick' | 'glass' | 'industrial';
-
-interface BuildingSpec {
-  x: number;
-  z: number;
-  w: number;
-  d: number;
-  h: number;
-  facade: FacadeKind;
-  roofColor: number;
-  baseY?: number;
-  hasParapet?: boolean;
-  hasWaterTower?: boolean;
-  hasHvac?: boolean;
-  awningColor?: number;
-}
 
 export class CityBuilder {
   private scene: THREE.Scene;
@@ -40,8 +34,13 @@ export class CityBuilder {
 
   private materials: THREE.Material[] = [];
   private geometries: THREE.BufferGeometry[] = [];
+  private tintMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
   private facadeMaterials: Record<FacadeKind, THREE.MeshStandardMaterial>;
+  private sidewalkMat: THREE.MeshStandardMaterial;
+  private grassMat: THREE.MeshStandardMaterial;
+  private plazaMat: THREE.MeshStandardMaterial;
+  private asphaltMat: THREE.MeshStandardMaterial;
   private concreteMat: THREE.MeshStandardMaterial;
   private darkMetalMat: THREE.MeshStandardMaterial;
   private crateMat: THREE.MeshStandardMaterial;
@@ -49,6 +48,11 @@ export class CityBuilder {
   private foliageMatA: THREE.MeshStandardMaterial;
   private foliageMatB: THREE.MeshStandardMaterial;
   private lampGlowMat: THREE.MeshStandardMaterial;
+  private neonPinkMat: THREE.MeshStandardMaterial;
+  private neonCyanMat: THREE.MeshStandardMaterial;
+  private neonGoldMat: THREE.MeshStandardMaterial;
+  private signalRedMat: THREE.MeshStandardMaterial;
+  private signalGreenMat: THREE.MeshStandardMaterial;
   private waterMat: THREE.MeshStandardMaterial;
 
   constructor(scene: THREE.Scene, physics: PhysicsWorld, textures: WorldTextures) {
@@ -59,14 +63,29 @@ export class CityBuilder {
 
     this.facadeMaterials = {
       stucco: this.trackMat(
-        new THREE.MeshStandardMaterial({ map: textures.stuccoFacade, roughness: 0.85 }),
+        new THREE.MeshStandardMaterial({
+          map: textures.stuccoFacade,
+          emissiveMap: textures.stuccoEmissive,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.08,
+          roughness: 0.85,
+        }),
       ),
       brick: this.trackMat(
-        new THREE.MeshStandardMaterial({ map: textures.brickFacade, roughness: 0.88 }),
+        new THREE.MeshStandardMaterial({
+          map: textures.brickFacade,
+          emissiveMap: textures.brickEmissive,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.08,
+          roughness: 0.88,
+        }),
       ),
       glass: this.trackMat(
         new THREE.MeshStandardMaterial({
           map: textures.glassFacade,
+          emissiveMap: textures.glassEmissive,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.08,
           roughness: 0.28,
           metalness: 0.35,
         }),
@@ -80,6 +99,18 @@ export class CityBuilder {
       ),
     };
 
+    this.sidewalkMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: textures.sidewalk, roughness: 0.9 }),
+    );
+    this.grassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.95 }),
+    );
+    this.plazaMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: textures.plaza, roughness: 0.85 }),
+    );
+    this.asphaltMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.92 }),
+    );
     this.concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({ map: textures.concrete, roughness: 0.9 }),
     );
@@ -106,6 +137,46 @@ export class CityBuilder {
         roughness: 0.25,
       }),
     );
+    this.neonPinkMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff80c0,
+        emissive: 0xff2b93,
+        emissiveIntensity: 1.0,
+        roughness: 0.22,
+      }),
+    );
+    this.neonCyanMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x99f8ff,
+        emissive: 0x23e6ff,
+        emissiveIntensity: 1.0,
+        roughness: 0.22,
+      }),
+    );
+    this.neonGoldMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe082,
+        emissive: 0xffab24,
+        emissiveIntensity: 1.0,
+        roughness: 0.22,
+      }),
+    );
+    this.signalRedMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff5a52,
+        emissive: 0xff2c24,
+        emissiveIntensity: 1.0,
+        roughness: 0.25,
+      }),
+    );
+    this.signalGreenMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5eff9a,
+        emissive: 0x1ee66c,
+        emissiveIntensity: 1.0,
+        roughness: 0.25,
+      }),
+    );
     this.waterMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x3587a4,
@@ -113,6 +184,20 @@ export class CityBuilder {
         metalness: 0.15,
       }),
     );
+  }
+
+  public getNightEmissiveTargets(): NightEmissiveTargets {
+    return {
+      windowMats: [
+        this.facadeMaterials.stucco,
+        this.facadeMaterials.brick,
+        this.facadeMaterials.glass,
+      ],
+      lampGlowMat: this.lampGlowMat,
+      neonMats: [this.neonPinkMat, this.neonCyanMat, this.neonGoldMat],
+      signalRedMat: this.signalRedMat,
+      signalGreenMat: this.signalGreenMat,
+    };
   }
 
   private trackMat<T extends THREE.Material>(m: T): T {
@@ -125,11 +210,19 @@ export class CityBuilder {
     return g;
   }
 
+  private getTintMat(color: number, roughness = 0.85, metalness = 0.05): THREE.MeshStandardMaterial {
+    const key = `${color}_${roughness.toFixed(2)}_${metalness.toFixed(2)}`;
+    const cached = this.tintMatCache.get(key);
+    if (cached) return cached;
+    const mat = this.trackMat(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+    this.tintMatCache.set(key, mat);
+    return mat;
+  }
+
   public build(): WorldBlueprint {
     this.buildTerrainAndBoundaries();
     this.buildRoadNetwork();
-    this.buildBlocks();
-    this.buildOuterCityLandmarks();
+    this.buildAllCityBlocks();
 
     const cityVertexMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -142,7 +235,7 @@ export class CityBuilder {
     batchGroupMeshes(this.rootGroup, {
       dedupVisualMaterials: true,
       freezeMatrices: true,
-      cellSize: 150,
+      cellSize: 300,
       mergeUntexturedOpaqueWithMat: cityVertexMat,
       outMergedGeometries: mergedGeometries,
     });
@@ -151,6 +244,52 @@ export class CityBuilder {
 
     this.scene.add(this.rootGroup);
     return this.blueprint;
+  }
+
+  private createBlockContext(): CityBlockContext {
+    return {
+      sceneRoot: this.rootGroup,
+      miniMapRects: this.blueprint.miniMapRects,
+      miniMapLandmarks: this.blueprint.miniMapLandmarks,
+      npcAnchors: this.blueprint.npcAnchors,
+      trackMat: (m) => this.trackMat(m),
+      trackGeo: (g) => this.trackGeo(g),
+      getTintMat: (c, r, m) => this.getTintMat(c, r, m),
+      addStaticBox: (id, x, yb, z, w, h, d, mat, surf, cs, rs) =>
+        this.addStaticBoxVisualAndCollider(id, x, yb, z, w, h, d, mat, surf, cs, rs),
+      addVisualBox: (x, yb, z, w, h, d, mat, cs, rs) =>
+        this.addVisualBoxOnly(x, yb, z, w, h, d, mat, cs, rs),
+      addStaticCylinderCollider: (id, x, cy, z, r, hh) =>
+        this.physics.addStaticCylinder({
+          id,
+          centerX: x,
+          centerY: cy,
+          centerZ: z,
+          radius: r,
+          halfHeight: hh,
+          surface: 'PROP',
+        }),
+      buildBuilding: (spec) => this.buildStructuredBuilding(spec),
+      placeTree: (x, z, gy, s, wc) => this.placeTree(x, z, gy, s, wc),
+      placeBench: (x, z, y, gy, wc) => this.placeBench(x, z, y, gy, wc),
+      placeCrateCluster: (x, z, gy) => this.placeCrateCluster(x, z, gy),
+      placeDumpster: (x, z, gy) => this.placeDumpster(x, z, gy),
+      placeTrashBin: (x, z, gy) => this.placeTrashBin(x, z, gy),
+      materials: {
+        sidewalk: this.sidewalkMat,
+        grass: this.grassMat,
+        plaza: this.plazaMat,
+        asphalt: this.asphaltMat,
+        concrete: this.concreteMat,
+        darkMetal: this.darkMetalMat,
+        crate: this.crateMat,
+        water: this.waterMat,
+        lampGlow: this.lampGlowMat,
+        neonPink: this.neonPinkMat,
+        neonCyan: this.neonCyanMat,
+        neonGold: this.neonGoldMat,
+      },
+    };
   }
 
   private addStaticBoxVisualAndCollider(
@@ -187,22 +326,39 @@ export class CityBuilder {
     return mesh;
   }
 
+  private addVisualBoxOnly(
+    x: number,
+    yBottom: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material,
+    castShadow = false,
+    receiveShadow = true,
+  ): THREE.Mesh {
+    const geo = this.trackGeo(new THREE.BoxGeometry(w, h, d));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, yBottom + h / 2, z);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    this.rootGroup.add(mesh);
+    return mesh;
+  }
+
   private buildTerrainAndBoundaries(): void {
     const size = WORLD_HALF_EXTENT * 2;
-    const groundMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        map: this.textures.grass,
-        roughness: 0.96,
-      }),
-    );
     const groundGeo = this.trackGeo(new THREE.PlaneGeometry(size, size));
+    const groundMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: this.textures.grass, roughness: 0.96 }),
+    );
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = 0;
     ground.receiveShadow = true;
     this.rootGroup.add(ground);
 
-    // Solid thick floor collider whose top sits at y = 0.0
+    // Outer open-world floor collider sitting at y = 0.0
     this.physics.addStaticBox({
       id: 'world-ground',
       centerX: 0,
@@ -214,60 +370,28 @@ export class CityBuilder {
       surface: 'GRASS',
     });
 
-    // Concrete perimeter retaining barriers around the 560m x 560m playable basin
+    // Single unified urban asphalt roadbed collider spanning [-360, 360] (eliminates 400+ tile colliders)
+    this.physics.addStaticBox({
+      id: 'urban-roadbed',
+      centerX: 0,
+      centerY: ROAD_TOP_Y - 1.5,
+      centerZ: 0,
+      halfX: URBAN_GRID_EXTENT,
+      halfY: 1.5,
+      halfZ: URBAN_GRID_EXTENT,
+      surface: 'ASPHALT',
+    });
+
+    // Perimeter concrete retaining walls at +-476m
     const wallOffset = WORLD_HALF_EXTENT - 4;
     const wallLen = WORLD_HALF_EXTENT * 2;
-    const wallHeight = 3.2;
+    const wallHeight = 3.4;
     const wallThick = 4;
 
-    this.addStaticBoxVisualAndCollider(
-      'border-north',
-      0,
-      0,
-      -wallOffset,
-      wallLen,
-      wallHeight,
-      wallThick,
-      this.concreteMat,
-      'PROP',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      'border-south',
-      0,
-      0,
-      wallOffset,
-      wallLen,
-      wallHeight,
-      wallThick,
-      this.concreteMat,
-      'PROP',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      'border-west',
-      -wallOffset,
-      0,
-      0,
-      wallThick,
-      wallHeight,
-      wallLen,
-      this.concreteMat,
-      'PROP',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      'border-east',
-      wallOffset,
-      0,
-      0,
-      wallThick,
-      wallHeight,
-      wallLen,
-      this.concreteMat,
-      'PROP',
-      true,
-    );
+    this.addStaticBoxVisualAndCollider('border-north', 0, 0, -wallOffset, wallLen, wallHeight, wallThick, this.concreteMat, 'PROP', false);
+    this.addStaticBoxVisualAndCollider('border-south', 0, 0, wallOffset, wallLen, wallHeight, wallThick, this.concreteMat, 'PROP', false);
+    this.addStaticBoxVisualAndCollider('border-west', -wallOffset, 0, 0, wallThick, wallHeight, wallLen, this.concreteMat, 'PROP', false);
+    this.addStaticBoxVisualAndCollider('border-east', wallOffset, 0, 0, wallThick, wallHeight, wallLen, this.concreteMat, 'PROP', false);
   }
 
   private buildRoadNetwork(): void {
@@ -280,29 +404,19 @@ export class CityBuilder {
     const intersectionMat = this.trackMat(
       new THREE.MeshStandardMaterial({ map: this.textures.intersection, roughness: 0.88 }),
     );
-    const asphaltMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.asphalt, roughness: 0.92 }),
-    );
 
-    const roadThickness = 0.06;
+    const roadThickness = 0.02;
     const roadBottom = ROAD_TOP_Y - roadThickness;
 
-    // 1. Intersections at each ROAD_CENTERS pair
+    // 1. Intersections at each ROAD_CENTERS pair (visual only; urban-roadbed supplies ASPHALT collider)
     for (const rx of ROAD_CENTERS) {
       for (const rz of ROAD_CENTERS) {
-        this.addStaticBoxVisualAndCollider(
-          `inter-${rx}-${rz}`,
-          rx,
-          roadBottom,
-          rz,
-          ROAD_WIDTH,
-          roadThickness,
-          ROAD_WIDTH,
-          intersectionMat,
-          'ASPHALT',
-          false,
-          true,
-        );
+        const geo = this.trackGeo(new THREE.BoxGeometry(ROAD_WIDTH, roadThickness, ROAD_WIDTH));
+        const mesh = new THREE.Mesh(geo, intersectionMat);
+        mesh.position.set(rx, ROAD_TOP_Y - roadThickness / 2 + 0.001, rz);
+        mesh.receiveShadow = true;
+        this.rootGroup.add(mesh);
+
         this.blueprint.miniMapRects.push({
           x: rx,
           z: rz,
@@ -313,57 +427,42 @@ export class CityBuilder {
       }
     }
 
-    // 2. Road segments between intersections + outer extensions out to +-168
-    const spans: Array<[number, number]> = [
-      [-168, -104],
-      [-88, -40],
-      [-24, 24],
-      [40, 88],
-      [104, 168],
-    ];
+    // 2. Road spans connecting consecutive intersections
+    for (let i = 0; i < ROAD_CENTERS.length - 1; i++) {
+      const c0 = ROAD_CENTERS[i] + ROAD_WIDTH / 2;
+      const c1 = ROAD_CENTERS[i + 1] - ROAD_WIDTH / 2;
+      const len = c1 - c0;
+      const mid = (c0 + c1) / 2;
 
-    for (const rx of ROAD_CENTERS) {
-      for (const [z0, z1] of spans) {
-        const len = z1 - z0;
-        const cz = (z0 + z1) / 2;
-        this.addStaticBoxVisualAndCollider(
-          `road-ns-${rx}-${cz}`,
-          rx,
-          roadBottom,
-          cz,
-          ROAD_WIDTH,
-          roadThickness,
-          len,
+      for (const rx of ROAD_CENTERS) {
+        const nsMesh = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(ROAD_WIDTH, roadThickness, len)),
           roadNsMat,
-          'ASPHALT',
         );
+        nsMesh.position.set(rx, roadBottom + roadThickness / 2, mid);
+        nsMesh.receiveShadow = true;
+        this.rootGroup.add(nsMesh);
+
         this.blueprint.miniMapRects.push({
           x: rx,
-          z: cz,
+          z: mid,
           width: ROAD_WIDTH,
           depth: len,
           kind: 'road',
         });
       }
-    }
 
-    for (const rz of ROAD_CENTERS) {
-      for (const [x0, x1] of spans) {
-        const len = x1 - x0;
-        const cx = (x0 + x1) / 2;
-        this.addStaticBoxVisualAndCollider(
-          `road-ew-${cx}-${rz}`,
-          cx,
-          roadBottom,
-          rz,
-          len,
-          roadThickness,
-          ROAD_WIDTH,
+      for (const rz of ROAD_CENTERS) {
+        const ewMesh = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(len, roadThickness, ROAD_WIDTH)),
           roadEwMat,
-          'ASPHALT',
         );
+        ewMesh.position.set(mid, roadBottom + roadThickness / 2, rz);
+        ewMesh.receiveShadow = true;
+        this.rootGroup.add(ewMesh);
+
         this.blueprint.miniMapRects.push({
-          x: cx,
+          x: mid,
           z: rz,
           width: len,
           depth: ROAD_WIDTH,
@@ -372,58 +471,32 @@ export class CityBuilder {
       }
     }
 
-    // 3. Outer beltway perimeter loop at +-160
-    const beltCoords = [-160, 160];
-    for (const bx of beltCoords) {
-      this.addStaticBoxVisualAndCollider(
-        `belt-ns-${bx}`,
-        bx,
-        roadBottom,
-        0,
-        ROAD_WIDTH,
-        roadThickness,
-        336,
-        asphaltMat,
-        'ASPHALT',
-      );
-      this.blueprint.miniMapRects.push({
-        x: bx,
-        z: 0,
-        width: ROAD_WIDTH,
-        depth: 336,
-        kind: 'road',
-      });
-    }
-    for (const bz of beltCoords) {
-      this.addStaticBoxVisualAndCollider(
-        `belt-ew-${bz}`,
-        0,
-        roadBottom,
-        bz,
-        304,
-        roadThickness,
-        ROAD_WIDTH,
-        asphaltMat,
-        'ASPHALT',
-      );
-      this.blueprint.miniMapRects.push({
-        x: 0,
-        z: bz,
-        width: 304,
-        depth: ROAD_WIDTH,
-        kind: 'road',
-      });
-    }
+    // 3. Streetlights & traffic signals distributed smoothly across intersections
+    for (let ix = 0; ix < ROAD_CENTERS.length; ix++) {
+      for (let iz = 0; iz < ROAD_CENTERS.length; iz++) {
+        const rx = ROAD_CENTERS[ix];
+        const rz = ROAD_CENTERS[iz];
+        const inCore = Math.abs(rx) <= 96 && Math.abs(rz) <= 96;
+        if (inCore) {
+          this.placeStreetLight(rx - 9.2, rz - 9.2, Math.PI * 0.25);
+          this.placeStreetLight(rx + 9.2, rz + 9.2, -Math.PI * 0.75);
+        } else if ((ix + iz) % 2 === 0) {
+          this.placeStreetLight(rx - 9.2, rz - 9.2, Math.PI * 0.25);
+        }
 
-    // Add intersection traffic poles & corner streetlights
-    for (const rx of ROAD_CENTERS) {
-      for (const rz of ROAD_CENTERS) {
-        this.placeStreetLight(rx - 9.2, rz - 9.2, Math.PI * 0.25);
-        this.placeStreetLight(rx + 9.2, rz + 9.2, -Math.PI * 0.75);
+        // Major signalized intersections along inner arterials
+        const isMajorJunction =
+          Math.abs(rx) <= 160 &&
+          Math.abs(rz) <= 160 &&
+          ix % 2 === 1 &&
+          iz % 2 === 1;
+        if (isMajorJunction) {
+          this.placeTrafficSignal(rx + 9.2, rz - 9.2, -Math.PI * 0.25);
+        }
       }
     }
 
-    // Outer beltway intersections & roadside hydrants / bus shelters
+    // Central roadside hydrants & district transit shelters
     for (const [hx, hz] of [
       [-22.2, 22.2],
       [22.2, -22.2],
@@ -437,191 +510,90 @@ export class CityBuilder {
 
     this.placeBusShelter(-4.5, 22.5, 0, SIDEWALK_TOP_Y);
     this.placeBusShelter(4.5, -41.5, Math.PI, SIDEWALK_TOP_Y);
+    this.placeBusShelter(192, -41.5, Math.PI, SIDEWALK_TOP_Y);
+    this.placeBusShelter(-192, -41.5, Math.PI, SIDEWALK_TOP_Y);
+    this.placeBusShelter(174, 150.5, 0, SIDEWALK_TOP_Y);
+
+    // Gateway district direction signs
+    this.placeRoadSign(23.5, -42, SIDEWALK_TOP_Y, Math.PI * 0.25, 0x226644);
+    this.placeRoadSign(150.5, 42, SIDEWALK_TOP_Y, -Math.PI * 0.25, 0x8f225a);
+    this.placeRoadSign(-42, 150.5, SIDEWALK_TOP_Y, Math.PI * 0.25, 0x99621c);
   }
 
-  private buildBlocks(): void {
-    const sidewalkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.sidewalk, roughness: 0.9 }),
-    );
-    const grassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.grass, roughness: 0.95 }),
-    );
-    const plazaMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.plaza, roughness: 0.85 }),
-    );
-    const asphaltMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.asphalt, roughness: 0.92 }),
-    );
+  private buildAllCityBlocks(): void {
+    const ctx = this.createBlockContext();
 
-    // Build each of the 9 central 48m x 48m city blocks
     for (const bx of BLOCK_CENTERS) {
       for (const bz of BLOCK_CENTERS) {
+        // 1. Central Sunview Park + Phase 1-4 core 9 blocks preserved verbatim
         if (bx === 0 && bz === 0) {
-          this.buildSunviewParkBlock(sidewalkMat, grassMat, plazaMat);
+          this.buildSunviewParkBlock();
+          continue;
+        }
+        if (Math.abs(bx) <= 64 && Math.abs(bz) <= 64) {
+          this.buildPreservedCentralBlock(bx, bz);
           continue;
         }
 
-        // Raised concrete sidewalk pad
-        this.addStaticBoxVisualAndCollider(
-          `sidewalk-${bx}-${bz}`,
-          bx,
-          0,
-          bz,
-          BLOCK_SIZE,
-          SIDEWALK_TOP_Y,
-          BLOCK_SIZE,
-          sidewalkMat,
-          'SIDEWALK',
-          false,
-          true,
-        );
-        this.blueprint.miniMapRects.push({
-          x: bx,
-          z: bz,
-          width: BLOCK_SIZE,
-          depth: BLOCK_SIZE,
-          kind: 'block',
-        });
+        // 2. Preserved Phase 1-4 driving hubs & mission yards
+        if (
+          (bx === 128 && bz === 128) ||
+          (bx === -128 && bz === -128) ||
+          (bx === 128 && bz === -128) ||
+          (bx === -128 && bz === 128)
+        ) {
+          this.buildPreservedDrivingHub(bx, bz);
+          continue;
+        }
 
-        this.populateCityBlock(bx, bz, asphaltMat);
+        // 3. Expanded Phase 5 multi-district blocks
+        const kind = getBlockDistrictKind(bx, bz);
+        buildExpandedDistrictBlock(ctx, bx, bz, kind);
       }
     }
+
+    // Outer perimeter suburban estates around [+-398m]
+    buildOuterSuburbRimLots(ctx);
+
+    this.blueprint.miniMapLandmarks.push(
+      { name: 'SUNVIEW PARK', x: 0, z: 0, kind: 'park' },
+      { name: 'GAS STATION', x: 128, z: 140, kind: 'commercial' },
+      { name: 'TRUCK DEPOT', x: -128, z: 128, kind: 'industrial' },
+    );
   }
 
-  private buildSunviewParkBlock(
-    sidewalkMat: THREE.MeshStandardMaterial,
-    grassMat: THREE.MeshStandardMaterial,
-    plazaMat: THREE.MeshStandardMaterial,
-  ): void {
-    // Outer sidewalk apron
-    this.addStaticBoxVisualAndCollider(
-      'park-sidewalk',
-      0,
-      0,
-      0,
-      BLOCK_SIZE,
-      SIDEWALK_TOP_Y,
-      BLOCK_SIZE,
-      sidewalkMat,
-      'SIDEWALK',
-    );
-    this.blueprint.miniMapRects.push({
-      x: 0,
-      z: 0,
-      width: BLOCK_SIZE,
-      depth: BLOCK_SIZE,
-      kind: 'park',
-    });
+  private buildSunviewParkBlock(): void {
+    this.addStaticBoxVisualAndCollider('park-sidewalk', 0, 0, 0, BLOCK_SIZE, SIDEWALK_TOP_Y, BLOCK_SIZE, this.sidewalkMat, 'SIDEWALK');
+    this.blueprint.miniMapRects.push({ x: 0, z: 0, width: BLOCK_SIZE, depth: BLOCK_SIZE, kind: 'park' });
 
-    // Raised park turf quadrants leaving cross walkways & plaza clear (no z-fighting)
     const quadSize = 11;
     const quadOffsets = [-15, 15];
     for (const qx of quadOffsets) {
       for (const qz of quadOffsets) {
-        this.addStaticBoxVisualAndCollider(
-          `park-turf-${qx}-${qz}`,
-          qx,
-          SIDEWALK_TOP_Y,
-          qz,
-          quadSize,
-          0.08,
-          quadSize,
-          grassMat,
-          'GRASS',
-        );
+        this.addStaticBoxVisualAndCollider(`park-turf-${qx}-${qz}`, qx, SIDEWALK_TOP_Y, qz, quadSize, 0.08, quadSize, this.grassMat, 'GRASS');
       }
     }
 
-    // Central sandstone plaza ([-8.5, 8.5], 1m paved gap to turf at [9.5, 20.5])
-    this.addStaticBoxVisualAndCollider(
-      'park-plaza',
-      0,
-      SIDEWALK_TOP_Y,
-      0,
-      17,
-      0.08,
-      17,
-      plazaMat,
-      'PLAZA',
-    );
-    this.blueprint.miniMapRects.push({
-      x: 0,
-      z: 0,
-      width: 17,
-      depth: 17,
-      kind: 'plaza',
-    });
+    this.addStaticBoxVisualAndCollider('park-plaza', 0, SIDEWALK_TOP_Y, 0, 17, 0.08, 17, this.plazaMat, 'PLAZA');
+    this.blueprint.miniMapRects.push({ x: 0, z: 0, width: 17, depth: 17, kind: 'plaza' });
 
-    // Jumpable fountain steps & centerpiece
-    this.addStaticBoxVisualAndCollider(
-      'fountain-step-1',
-      0,
-      SIDEWALK_TOP_Y + 0.08,
-      0,
-      9.4,
-      0.34,
-      9.4,
-      this.concreteMat,
-      'PLAZA',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      'fountain-basin-rim',
-      0,
-      SIDEWALK_TOP_Y + 0.42,
-      0,
-      6.8,
-      0.45,
-      6.8,
-      this.concreteMat,
-      'PLAZA',
-      true,
-    );
+    this.addStaticBoxVisualAndCollider('fountain-step-1', 0, SIDEWALK_TOP_Y + 0.08, 0, 9.4, 0.34, 9.4, this.concreteMat, 'PLAZA', true);
+    this.addStaticBoxVisualAndCollider('fountain-basin-rim', 0, SIDEWALK_TOP_Y + 0.42, 0, 6.8, 0.45, 6.8, this.concreteMat, 'PLAZA', true);
 
-    // Water surface visual inside fountain
-    const waterMesh = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(5.6, 0.12, 5.6)),
-      this.waterMat,
-    );
+    const waterMesh = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.12, 5.6)), this.waterMat);
     waterMesh.position.set(0, SIDEWALK_TOP_Y + 0.85, 0);
     this.rootGroup.add(waterMesh);
 
-    this.addStaticBoxVisualAndCollider(
-      'fountain-spire',
-      0,
-      SIDEWALK_TOP_Y + 0.85,
-      0,
-      1.6,
-      1.35,
-      1.6,
-      this.concreteMat,
-      'PLAZA',
-      true,
-    );
-    const upperBowl = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(1.5, 0.9, 0.45, 8)),
-      this.concreteMat,
-    );
+    this.addStaticBoxVisualAndCollider('fountain-spire', 0, SIDEWALK_TOP_Y + 0.85, 0, 1.6, 1.35, 1.6, this.concreteMat, 'PLAZA', true);
+    const upperBowl = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.5, 0.9, 0.45, 8)), this.concreteMat);
     upperBowl.position.set(0, SIDEWALK_TOP_Y + 2.4, 0);
     upperBowl.castShadow = true;
     this.rootGroup.add(upperBowl);
-    const finial = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 0.85, 8)),
-      this.waterMat,
-    );
+    const finial = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 0.85, 8)), this.waterMat);
     finial.position.set(0, SIDEWALK_TOP_Y + 2.95, 0);
     this.rootGroup.add(finial);
 
-    // Park trees, benches & jumpable low stone bollards
-    const treeCoords: Array<[number, number]> = [
-      [-17, -17],
-      [17, -17],
-      [-17, 17],
-      [17, 17],
-      [-12, -12],
-      [12, 12],
-    ];
-    for (const [tx, tz] of treeCoords) {
+    for (const [tx, tz] of [[-17, -17], [17, -17], [-17, 17], [17, 17], [-12, -12], [12, 12]]) {
       this.placeTree(tx, tz, SIDEWALK_TOP_Y + 0.08, (Math.abs(tx + tz) % 3) * 0.15 + 0.95);
     }
 
@@ -629,544 +601,251 @@ export class CityBuilder {
     this.placeBench(-11.5, 0, Math.PI / 2, SIDEWALK_TOP_Y);
     this.placeBench(11.5, 0, -Math.PI / 2, SIDEWALK_TOP_Y);
 
-    // Decorative corner plaza bollards (great for jump testing near spawn)
     for (const bx of [-7.5, 7.5]) {
       for (const bz of [-7.5, 7.5]) {
-        this.addStaticBoxVisualAndCollider(
-          `plaza-bollard-${bx}-${bz}`,
-          bx,
-          SIDEWALK_TOP_Y + 0.08,
-          bz,
-          0.75,
-          0.75,
-          0.75,
-          this.concreteMat,
-          'PROP',
-          true,
-        );
+        this.addStaticBoxVisualAndCollider(`plaza-bollard-${bx}-${bz}`, bx, SIDEWALK_TOP_Y + 0.08, bz, 0.75, 0.75, 0.75, this.concreteMat, 'PROP', true);
       }
     }
+
+    // Sajjad's Outdoor Calisthenics Pull-Up Rig & Plyo Boxes (clear of Sajjad at (18.5,-3.5))
+    const rigX = 19.8;
+    const rigZ = 6.2;
+    this.addStaticBoxVisualAndCollider('gym-plyo', rigX - 1.8, SIDEWALK_TOP_Y, rigZ + 1.8, 1.3, 0.65, 1.0, this.getTintMat(0xc44830, 0.75), 'PROP', true);
+    for (const pz of [rigZ - 1.1, rigZ + 1.1]) {
+      const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.09, 2.5, 6)), this.darkMetalMat);
+      post.position.set(rigX, SIDEWALK_TOP_Y + 1.25, pz);
+      this.rootGroup.add(post);
+    }
+    const bar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 6)), this.getTintMat(0xd4dde6, 0.3, 0.8));
+    bar.rotation.x = Math.PI / 2;
+    bar.position.set(rigX, SIDEWALK_TOP_Y + 2.4, rigZ);
+    this.rootGroup.add(bar);
+
+    this.blueprint.npcAnchors.push(
+      { x: -12, y: SIDEWALK_TOP_Y, z: 4, district: 'park', behavior: 'park_stroll' },
+      { x: 10, y: SIDEWALK_TOP_Y, z: -12, district: 'park', behavior: 'bench_linger' },
+      { x: 0, y: SIDEWALK_TOP_Y + 0.08, z: -14, district: 'park', behavior: 'park_stroll' },
+    );
   }
 
-  private populateCityBlock(
-    bx: number,
-    bz: number,
-    asphaltMat: THREE.MeshStandardMaterial,
-  ): void {
-    // NW (-64, -64): Sunview Apartments
+  private buildPreservedCentralBlock(bx: number, bz: number): void {
+    const kind = getBlockDistrictKind(bx, bz);
+    this.addStaticBoxVisualAndCollider(`sidewalk-${bx}-${bz}`, bx, 0, bz, BLOCK_SIZE, SIDEWALK_TOP_Y, BLOCK_SIZE, this.sidewalkMat, 'SIDEWALK');
+    this.blueprint.miniMapRects.push({
+      x: bx,
+      z: bz,
+      width: BLOCK_SIZE,
+      depth: BLOCK_SIZE,
+      kind: kind === 'commercial' ? 'commercial' : 'block',
+    });
+
     if (bx === -64 && bz === -64) {
-      this.buildStructuredBuilding({
-        x: bx - 8,
-        z: bz - 7,
-        w: 22,
-        d: 24,
-        h: 18,
-        facade: 'stucco',
-        roofColor: 0x6f6253,
-        hasParapet: true,
-        hasWaterTower: true,
-        awningColor: 0x9c3f2e,
-      });
-      this.buildStructuredBuilding({
-        x: bx + 11,
-        z: bz + 8,
-        w: 16,
-        d: 20,
-        h: 12,
-        facade: 'brick',
-        roofColor: 0x514944,
-        hasParapet: true,
-        hasHvac: true,
-      });
+      this.buildStructuredBuilding({ x: bx - 8, z: bz - 7, w: 22, d: 24, h: 18, facade: 'stucco', roofColor: 0x6f6253, hasParapet: true, hasWaterTower: true, awningColor: 0x9c3f2e });
+      this.buildStructuredBuilding({ x: bx + 11, z: bz + 8, w: 16, d: 20, h: 12, facade: 'brick', roofColor: 0x514944, hasParapet: true, hasHvac: true });
       this.placeCrateCluster(bx - 12, bz + 12, SIDEWALK_TOP_Y);
       this.placeTree(bx + 16, bz - 16, SIDEWALK_TOP_Y, 1.1);
+      this.blueprint.npcAnchors.push({ x: bx - 18, y: SIDEWALK_TOP_Y, z: bz + 18, district: 'downtown', behavior: 'walk' });
       return;
     }
 
-    // N (0, -64): Downtown Glass Tower & Podium
     if (bx === 0 && bz === -64) {
-      // Podium base
-      this.buildStructuredBuilding({
-        x: bx,
-        z: bz - 2,
-        w: 32,
-        d: 28,
-        h: 7.5,
-        facade: 'stucco',
-        roofColor: 0x62676d,
-        hasParapet: true,
-      });
-      // Upper glass tower setback
-      this.buildStructuredBuilding({
-        x: bx,
-        z: bz - 2,
-        w: 20,
-        d: 18,
-        h: 26,
-        baseY: SIDEWALK_TOP_Y + 7.5,
-        facade: 'glass',
-        roofColor: 0x2c3842,
-        hasParapet: true,
-        hasHvac: true,
-      });
-      // Front concrete steps & planters on south side facing park
-      this.addStaticBoxVisualAndCollider(
-        'tower-step-1',
-        bx,
-        SIDEWALK_TOP_Y,
-        bz + 14.5,
-        14,
-        0.35,
-        5,
-        this.concreteMat,
-        'PLAZA',
-        true,
-      );
+      this.buildStructuredBuilding({ x: bx, z: bz - 2, w: 32, d: 28, h: 7.5, facade: 'stucco', roofColor: 0x62676d, hasParapet: true });
+      this.buildStructuredBuilding({ x: bx, z: bz - 2, w: 20, d: 18, h: 26, baseY: SIDEWALK_TOP_Y + 7.5, facade: 'glass', roofColor: 0x2c3842, hasParapet: true, hasHvac: true });
+      this.addStaticBoxVisualAndCollider('tower-step-1', bx, SIDEWALK_TOP_Y, bz + 14.5, 14, 0.35, 5, this.concreteMat, 'PLAZA', true);
       this.placeTree(bx - 16, bz + 17, SIDEWALK_TOP_Y, 1.0);
       this.placeTree(bx + 16, bz + 17, SIDEWALK_TOP_Y, 1.0);
+      this.blueprint.npcAnchors.push(
+        { x: bx - 10, y: SIDEWALK_TOP_Y, z: bz + 18, district: 'downtown', behavior: 'stand_chat' },
+        { x: bx + 10, y: SIDEWALK_TOP_Y, z: bz + 18, district: 'downtown', behavior: 'walk' },
+      );
       return;
     }
 
-    // NE (64, -64): Pacific Brick Lofts + Alley
     if (bx === 64 && bz === -64) {
-      this.buildStructuredBuilding({
-        x: bx - 11,
-        z: bz,
-        w: 16,
-        d: 34,
-        h: 15,
-        facade: 'brick',
-        roofColor: 0x4c433e,
-        hasParapet: true,
-        hasWaterTower: true,
-        awningColor: 0x2f6048,
-      });
-      this.buildStructuredBuilding({
-        x: bx + 11,
-        z: bz + 2,
-        w: 16,
-        d: 30,
-        h: 19,
-        facade: 'stucco',
-        roofColor: 0x695d4f,
-        hasParapet: true,
-        hasHvac: true,
-      });
-      // Alley crates & dumpster between the two buildings (x = 64)
+      this.buildStructuredBuilding({ x: bx - 11, z: bz, w: 16, d: 34, h: 15, facade: 'brick', roofColor: 0x4c433e, hasParapet: true, hasWaterTower: true, awningColor: 0x2f6048 });
+      this.buildStructuredBuilding({ x: bx + 11, z: bz + 2, w: 16, d: 30, h: 19, facade: 'stucco', roofColor: 0x695d4f, hasParapet: true, hasHvac: true });
       this.placeDumpster(bx, bz - 8, SIDEWALK_TOP_Y);
       this.placeCrateCluster(bx, bz + 7, SIDEWALK_TOP_Y);
+      this.blueprint.npcAnchors.push({ x: bx - 20, y: SIDEWALK_TOP_Y, z: bz + 18, district: 'downtown', behavior: 'walk' });
       return;
     }
 
-    // W (-64, 0): Midtown Motel & Courtyard Parking
     if (bx === -64 && bz === 0) {
-      // Courtyard asphalt pad
-      this.addStaticBoxVisualAndCollider(
-        'motel-lot',
-        bx + 4,
-        SIDEWALK_TOP_Y,
-        bz + 4,
-        28,
-        0.04,
-        28,
-        asphaltMat,
-        'ASPHALT',
-      );
-      this.buildStructuredBuilding({
-        x: bx - 12,
-        z: bz,
-        w: 12,
-        d: 36,
-        h: 8.5,
-        facade: 'stucco',
-        roofColor: 0x7c5a44,
-        hasParapet: true,
-        awningColor: 0xd18c34,
-      });
-      this.buildStructuredBuilding({
-        x: bx + 6,
-        z: bz - 13,
-        w: 24,
-        d: 11,
-        h: 8.5,
-        facade: 'stucco',
-        roofColor: 0x7c5a44,
-        hasParapet: true,
-      });
+      this.addStaticBoxVisualAndCollider('motel-lot', bx + 4, SIDEWALK_TOP_Y, bz + 4, 28, 0.04, 28, this.asphaltMat, 'ASPHALT');
+      this.buildStructuredBuilding({ x: bx - 12, z: bz, w: 12, d: 36, h: 8.5, facade: 'stucco', roofColor: 0x7c5a44, hasParapet: true, awningColor: 0xd18c34, neonAccentColor: 0xffba2b });
+      this.buildStructuredBuilding({ x: bx + 6, z: bz - 13, w: 24, d: 11, h: 8.5, facade: 'stucco', roofColor: 0x7c5a44, hasParapet: true });
       this.placeBillboard(bx + 15, bz + 15, SIDEWALK_TOP_Y, -Math.PI * 0.25);
       this.placeBench(bx + 16, bz + 2, -Math.PI / 2, SIDEWALK_TOP_Y);
+      this.blueprint.npcAnchors.push({ x: bx + 18, y: SIDEWALK_TOP_Y, z: bz - 2, district: 'residential', behavior: 'walk' });
       return;
     }
 
-    // E (64, 0): Civic Arcade & Walkable Garage Ramp
     if (bx === 64 && bz === 0) {
-      this.buildStructuredBuilding({
-        x: bx + 8,
-        z: bz - 4,
-        w: 22,
-        d: 30,
-        h: 16,
-        facade: 'glass',
-        roofColor: 0x3b444d,
-        hasParapet: true,
-        hasHvac: true,
-      });
-      // Walkable 2.0m concrete terrace & staircase leading up onto it from South to North
-      this.addStaticBoxVisualAndCollider(
-        'civic-deck-upper',
-        bx - 12,
-        SIDEWALK_TOP_Y,
-        bz - 8,
-        14,
-        2.0,
-        16,
-        this.concreteMat,
-        'PLAZA',
-        true,
-      );
+      this.buildStructuredBuilding({ x: bx + 8, z: bz - 4, w: 22, d: 30, h: 16, facade: 'glass', roofColor: 0x3b444d, hasParapet: true, hasHvac: true });
+      this.addStaticBoxVisualAndCollider('civic-deck-upper', bx - 12, SIDEWALK_TOP_Y, bz - 8, 14, 2.0, 16, this.concreteMat, 'PLAZA', true);
       const stepCount = 10;
       for (let i = 0; i < stepCount; i++) {
         const stepH = ((i + 1) / stepCount) * 2.0;
         const stepZ = bz + 0.55 + (stepCount - 1 - i) * 1.1;
-        this.addStaticBoxVisualAndCollider(
-          `civic-step-${i}`,
-          bx - 12,
-          SIDEWALK_TOP_Y,
-          stepZ,
-          7,
-          stepH,
-          1.1,
-          this.concreteMat,
-          'PLAZA',
-          true,
-        );
+        this.addStaticBoxVisualAndCollider(`civic-step-${i}`, bx - 12, SIDEWALK_TOP_Y, stepZ, 7, stepH, 1.1, this.concreteMat, 'PLAZA', true);
       }
       this.placeCrateCluster(bx - 12, bz - 8, SIDEWALK_TOP_Y + 2.0);
+      this.blueprint.npcAnchors.push({ x: bx + 18, y: SIDEWALK_TOP_Y, z: bz + 16, district: 'commercial', behavior: 'walk' });
       return;
     }
 
-    // SW (-64, 64): Southport Industrial Warehouse & Loading Dock
     if (bx === -64 && bz === 64) {
-      this.buildStructuredBuilding({
-        x: bx - 4,
-        z: bz - 5,
-        w: 30,
-        d: 24,
-        h: 12,
-        facade: 'industrial',
-        roofColor: 0x4b5158,
-        hasHvac: true,
-      });
-      // Jumpable concrete loading dock + stairs + crates
-      this.addStaticBoxVisualAndCollider(
-        'loading-dock',
-        bx - 4,
-        SIDEWALK_TOP_Y,
-        bz + 10,
-        24,
-        1.0,
-        6,
-        this.concreteMat,
-        'PLAZA',
-        true,
-      );
-      this.addStaticBoxVisualAndCollider(
-        'loading-dock-step',
-        bx + 10.5,
-        SIDEWALK_TOP_Y,
-        bz + 10,
-        5,
-        0.5,
-        4,
-        this.concreteMat,
-        'PLAZA',
-        true,
-      );
+      this.buildStructuredBuilding({ x: bx - 4, z: bz - 5, w: 30, d: 24, h: 12, facade: 'industrial', roofColor: 0x4b5158, hasHvac: true });
+      this.addStaticBoxVisualAndCollider('loading-dock', bx - 4, SIDEWALK_TOP_Y, bz + 10, 24, 1.0, 6, this.concreteMat, 'PLAZA', true);
+      this.addStaticBoxVisualAndCollider('loading-dock-step', bx + 10.5, SIDEWALK_TOP_Y, bz + 10, 5, 0.5, 4, this.concreteMat, 'PLAZA', true);
       this.placeCrateCluster(bx - 10, bz + 16, SIDEWALK_TOP_Y);
       this.placeDumpster(bx + 15, bz - 12, SIDEWALK_TOP_Y);
+      this.blueprint.npcAnchors.push({ x: bx + 18, y: SIDEWALK_TOP_Y, z: bz + 16, district: 'industrial', behavior: 'worker_idle' });
       return;
     }
 
-    // S (0, 64): Commerce Corner Twin Storefronts
     if (bx === 0 && bz === 64) {
-      this.buildStructuredBuilding({
-        x: bx - 12,
-        z: bz,
-        w: 16,
-        d: 32,
-        h: 11,
-        facade: 'brick',
-        roofColor: 0x4c403c,
-        hasParapet: true,
-        awningColor: 0x2e5e8a,
-      });
-      this.buildStructuredBuilding({
-        x: bx + 12,
-        z: bz,
-        w: 16,
-        d: 32,
-        h: 15,
-        facade: 'stucco',
-        roofColor: 0x6f6152,
-        hasParapet: true,
-        hasWaterTower: true,
-        awningColor: 0xb24a32,
-      });
-      // Pedestrian arcade plaza down the middle (x = 0)
+      this.buildStructuredBuilding({ x: bx - 12, z: bz, w: 16, d: 32, h: 11, facade: 'brick', roofColor: 0x4c403c, hasParapet: true, awningColor: 0x2e5e8a });
+      this.buildStructuredBuilding({ x: bx + 12, z: bz, w: 16, d: 32, h: 15, facade: 'stucco', roofColor: 0x6f6152, hasParapet: true, hasWaterTower: true, awningColor: 0xb24a32 });
       this.placeBench(bx, bz - 8, 0, SIDEWALK_TOP_Y);
       this.placeBench(bx, bz + 8, Math.PI, SIDEWALK_TOP_Y);
       this.placeTree(bx, bz, SIDEWALK_TOP_Y, 1.15);
+      this.blueprint.npcAnchors.push({ x: bx, y: SIDEWALK_TOP_Y, z: bz + 18, district: 'commercial', behavior: 'stand_chat' });
       return;
     }
 
-    // SE (64, 64): Palm Grove Court & Concrete Skate/Parkour Plaza
-    this.buildStructuredBuilding({
-      x: bx + 9,
-      z: bz - 9,
-      w: 20,
-      d: 18,
-      h: 8,
-      facade: 'stucco',
-      roofColor: 0x80604c,
-      hasParapet: true,
-      awningColor: 0x3b7250,
-    });
-    this.buildStructuredBuilding({
-      x: bx - 10,
-      z: bz + 10,
-      w: 18,
-      d: 16,
-      h: 9.5,
-      facade: 'brick',
-      roofColor: 0x56463f,
-      hasParapet: true,
-    });
-    // Jumpable courtyard concrete ledges
-    this.addStaticBoxVisualAndCollider(
-      'court-ledge-1',
-      bx - 10,
-      SIDEWALK_TOP_Y,
-      bz - 10,
-      8,
-      0.7,
-      2.2,
-      this.concreteMat,
-      'PLAZA',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      'court-ledge-2',
-      bx + 10,
-      SIDEWALK_TOP_Y,
-      bz + 10,
-      2.2,
-      0.9,
-      8,
-      this.concreteMat,
-      'PLAZA',
-      true,
-    );
+    // SE (64, 64): Palm Grove Court
+    this.buildStructuredBuilding({ x: bx + 9, z: bz - 9, w: 20, d: 18, h: 8, facade: 'stucco', roofColor: 0x80604c, hasParapet: true, awningColor: 0x3b7250 });
+    this.buildStructuredBuilding({ x: bx - 10, z: bz + 10, w: 18, d: 16, h: 9.5, facade: 'brick', roofColor: 0x56463f, hasParapet: true });
+    this.addStaticBoxVisualAndCollider('court-ledge-1', bx - 10, SIDEWALK_TOP_Y, bz - 10, 8, 0.7, 2.2, this.concreteMat, 'PLAZA', true);
+    this.addStaticBoxVisualAndCollider('court-ledge-2', bx + 10, SIDEWALK_TOP_Y, bz + 10, 2.2, 0.9, 8, this.concreteMat, 'PLAZA', true);
     this.placeTree(bx - 16, bz - 16, SIDEWALK_TOP_Y, 1.2);
     this.placeTree(bx + 16, bz + 16, SIDEWALK_TOP_Y, 1.1);
+    this.blueprint.npcAnchors.push({ x: bx - 18, y: SIDEWALK_TOP_Y, z: bz - 2, district: 'commercial', behavior: 'walk' });
   }
 
-  private buildOuterCityLandmarks(): void {
-    // Outer ring blocks at +-128 around the central district to frame the skyline
-    const outerSpecs: BuildingSpec[] = [
-      { x: -128, z: -64, w: 28, d: 34, h: 14, facade: 'industrial', roofColor: 0x4b5158, hasHvac: true },
-      { x: -128, z: 0, w: 24, d: 32, h: 17, facade: 'stucco', roofColor: 0x6a5c4e, hasParapet: true },
-      { x: -128, z: 64, w: 30, d: 30, h: 11, facade: 'industrial', roofColor: 0x494f55 },
-      { x: 128, z: -64, w: 26, d: 32, h: 21, facade: 'glass', roofColor: 0x2e3942, hasParapet: true },
-      { x: 128, z: 0, w: 28, d: 30, h: 13, facade: 'brick', roofColor: 0x52453e, hasParapet: true },
-      { x: 128, z: 64, w: 26, d: 28, h: 16, facade: 'stucco', roofColor: 0x726152, hasWaterTower: true },
-      { x: -64, z: -128, w: 34, d: 24, h: 20, facade: 'brick', roofColor: 0x4d423c, hasParapet: true },
-      { x: 0, z: -128, w: 32, d: 26, h: 28, facade: 'glass', roofColor: 0x29343d, hasParapet: true, hasHvac: true },
-      { x: 64, z: -128, w: 30, d: 24, h: 15, facade: 'stucco', roofColor: 0x6e6050, hasParapet: true },
-      { x: -64, z: 128, w: 32, d: 24, h: 12, facade: 'industrial', roofColor: 0x484f56 },
-      { x: 0, z: 128, w: 28, d: 24, h: 14, facade: 'stucco', roofColor: 0x6f5f4e, hasParapet: true },
-      { x: 64, z: 128, w: 30, d: 24, h: 10, facade: 'brick', roofColor: 0x55473e, hasParapet: true },
-    ];
-
-    const sidewalkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.sidewalk, roughness: 0.9 }),
-    );
-
-    for (const spec of outerSpecs) {
-      this.addStaticBoxVisualAndCollider(
-        `outer-pad-${spec.x}-${spec.z}`,
-        spec.x,
-        0,
-        spec.z,
-        spec.w + 10,
-        SIDEWALK_TOP_Y,
-        spec.d + 10,
-        sidewalkMat,
-        'SIDEWALK',
-      );
-      this.blueprint.miniMapRects.push({
-        x: spec.x,
-        z: spec.z,
-        width: spec.w + 10,
-        depth: spec.d + 10,
-        kind: 'block',
-      });
-      this.buildStructuredBuilding(spec);
+  private buildPreservedDrivingHub(bx: number, bz: number): void {
+    if (bx === 128 && bz === 128) {
+      const canopyMat = this.getTintMat(0xe38f29, 0.45);
+      const pumpMat = this.getTintMat(0xd93829, 0.5);
+      this.addStaticBoxVisualAndCollider('gas-pad', 128, 0, 128, 48, SIDEWALK_TOP_Y, 48, this.asphaltMat, 'ASPHALT');
+      this.blueprint.miniMapRects.push({ x: 128, z: 128, width: 48, depth: 48, kind: 'commercial' });
+      this.buildStructuredBuilding({ x: 140, z: 114, w: 18, d: 14, h: 5.5, facade: 'stucco', roofColor: 0x5c4f45, hasParapet: true, awningColor: 0xd95826 });
+      const canopyRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12, 0.75, 18)), canopyMat);
+      canopyRoof.position.set(120, SIDEWALK_TOP_Y + 4.4, 128);
+      canopyRoof.castShadow = true;
+      this.rootGroup.add(canopyRoof);
+      for (const pz of [122, 134]) {
+        this.addStaticBoxVisualAndCollider(`gas-pillar-${pz}`, 120, SIDEWALK_TOP_Y, pz, 0.55, 4.1, 0.55, this.concreteMat, 'PROP', true);
+        this.addStaticBoxVisualAndCollider(`gas-pump-${pz}`, 120, SIDEWALK_TOP_Y, pz + 1.4, 1.1, 1.55, 0.85, pumpMat, 'PROP', true);
+      }
+      this.blueprint.npcAnchors.push({ x: 132, y: SIDEWALK_TOP_Y, z: 138, district: 'commercial', behavior: 'stand_chat' });
+      return;
     }
 
-    // Perimeter trees out in the open Sunbelt basin (between 175m and 255m)
-    const outerTrees: Array<[number, number, number]> = [
-      [-190, -180, 1.3],
-      [-130, -210, 1.15],
-      [0, -205, 1.35],
-      [140, -195, 1.2],
-      [205, -150, 1.25],
-      [210, 0, 1.3],
-      [195, 185, 1.2],
-      [80, 210, 1.1],
-      [-75, 205, 1.35],
-      [-195, 185, 1.2],
-      [-215, 30, 1.25],
-      [-205, -90, 1.1],
-    ];
-    for (const [tx, tz, scale] of outerTrees) {
-      this.placeTree(tx, tz, 0, scale);
+    if (bx === -128 && bz === -128) {
+      this.addStaticBoxVisualAndCollider('northgate-pad', -128, 0, -128, 48, SIDEWALK_TOP_Y, 48, this.asphaltMat, 'ASPHALT');
+      this.blueprint.miniMapRects.push({ x: -128, z: -128, width: 48, depth: 48, kind: 'commercial' });
+      this.buildStructuredBuilding({ x: -144, z: -142, w: 7, d: 7, h: 3.6, facade: 'glass', roofColor: 0x2e3942 });
+      const lineMat = this.getTintMat(0xe6c85c, 0.8);
+      for (const px of [-140, -133, -126, -119]) {
+        const stripe = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 0.02, 5.5)), lineMat);
+        stripe.position.set(px, SIDEWALK_TOP_Y + 0.015, -120);
+        this.rootGroup.add(stripe);
+      }
+      this.placeTree(-146, -110, SIDEWALK_TOP_Y, 1.05);
+      this.placeTree(-110, -146, SIDEWALK_TOP_Y, 1.05);
+      this.blueprint.npcAnchors.push({ x: -115, y: SIDEWALK_TOP_Y, z: -115, district: 'commercial', behavior: 'walk' });
+      return;
     }
 
-    this.buildDrivingHubs(sidewalkMat);
-  }
-
-  private buildDrivingHubs(sidewalkMat: THREE.MeshStandardMaterial): void {
-    const asphaltMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: this.textures.asphalt, roughness: 0.92 }),
-    );
-    const canopyMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xe38f29, roughness: 0.45 }),
-    );
-    const pumpMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xd93829, roughness: 0.5 }),
-    );
-
-    // 1. Sunbelt Gas & Service Station (128, 128)
-    this.addStaticBoxVisualAndCollider('gas-pad', 128, 0, 128, 48, SIDEWALK_TOP_Y, 48, asphaltMat, 'ASPHALT');
-    this.blueprint.miniMapRects.push({ x: 128, z: 128, width: 48, depth: 48, kind: 'block' });
-    this.buildStructuredBuilding({
-      x: 140,
-      z: 114,
-      w: 18,
-      d: 14,
-      h: 5.5,
-      facade: 'stucco',
-      roofColor: 0x5c4f45,
-      hasParapet: true,
-      awningColor: 0xd95826,
-    });
-    // Gas station overhead canopy & 2 fuel pump islands at x=120
-    const canopyRoof = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(12, 0.75, 18)),
-      canopyMat,
-    );
-    canopyRoof.position.set(120, SIDEWALK_TOP_Y + 4.4, 128);
-    canopyRoof.castShadow = true;
-    this.rootGroup.add(canopyRoof);
-    for (const pz of [122, 134]) {
-      this.addStaticBoxVisualAndCollider(
-        `gas-pillar-${pz}`,
-        120,
-        SIDEWALK_TOP_Y,
-        pz,
-        0.55,
-        4.1,
-        0.55,
-        this.concreteMat,
-        'PROP',
-        true,
-      );
-      this.addStaticBoxVisualAndCollider(
-        `gas-pump-${pz}`,
-        120,
-        SIDEWALK_TOP_Y,
-        pz + 1.4,
-        1.1,
-        1.55,
-        0.85,
-        pumpMat,
-        'PROP',
-        true,
-      );
+    if (bx === 128 && bz === -128) {
+      this.addStaticBoxVisualAndCollider('harbor-pad', 128, 0, -128, 48, SIDEWALK_TOP_Y, 48, this.sidewalkMat, 'SIDEWALK');
+      this.blueprint.miniMapRects.push({ x: 128, z: -128, width: 48, depth: 48, kind: 'commercial' });
+      this.buildStructuredBuilding({ x: 128, z: -142, w: 30, d: 12, h: 7.0, facade: 'glass', roofColor: 0x333c44, hasParapet: true, awningColor: 0x366da8 });
+      this.blueprint.npcAnchors.push({ x: 128, y: SIDEWALK_TOP_Y, z: -112, district: 'commercial', behavior: 'walk' });
+      return;
     }
 
-    // 2. Northgate Parking Plaza (-128, -128)
-    this.addStaticBoxVisualAndCollider('northgate-pad', -128, 0, -128, 48, SIDEWALK_TOP_Y, 48, asphaltMat, 'ASPHALT');
-    this.blueprint.miniMapRects.push({ x: -128, z: -128, width: 48, depth: 48, kind: 'block' });
-    this.buildStructuredBuilding({
-      x: -144,
-      z: -142,
-      w: 7,
-      d: 7,
-      h: 3.6,
-      facade: 'glass',
-      roofColor: 0x2e3942,
-    });
-    // Painted parking lines (visual only, flush above asphalt)
-    const lineMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xe6c85c, roughness: 0.8 }),
-    );
-    for (const px of [-140, -133, -126, -119]) {
-      const stripe = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 0.02, 5.5)), lineMat);
-      stripe.position.set(px, SIDEWALK_TOP_Y + 0.015, -120);
-      this.rootGroup.add(stripe);
-    }
-    this.placeTree(-146, -110, SIDEWALK_TOP_Y, 1.05);
-    this.placeTree(-110, -146, SIDEWALK_TOP_Y, 1.05);
-
-    // 3. Harborview Auto Lot (128, -128)
-    this.addStaticBoxVisualAndCollider('harbor-pad', 128, 0, -128, 48, SIDEWALK_TOP_Y, 48, sidewalkMat, 'SIDEWALK');
-    this.blueprint.miniMapRects.push({ x: 128, z: -128, width: 48, depth: 48, kind: 'block' });
-    this.buildStructuredBuilding({
-      x: 128,
-      z: -142,
-      w: 30,
-      d: 12,
-      h: 7.0,
-      facade: 'glass',
-      roofColor: 0x333c44,
-      hasParapet: true,
-      awningColor: 0x366da8,
-    });
-
-    // 4. Southport Truck Depot (-128, 128)
-    this.addStaticBoxVisualAndCollider('depot-pad', -128, 0, 128, 48, SIDEWALK_TOP_Y, 48, asphaltMat, 'ASPHALT');
-    this.blueprint.miniMapRects.push({ x: -128, z: 128, width: 48, depth: 48, kind: 'block' });
-    this.buildStructuredBuilding({
-      x: -136,
-      z: 140,
-      w: 22,
-      d: 14,
-      h: 8.5,
-      facade: 'industrial',
-      roofColor: 0x454a50,
-      hasHvac: true,
-    });
+    // Southport Truck Depot (-128, 128)
+    this.addStaticBoxVisualAndCollider('depot-pad', -128, 0, 128, 48, SIDEWALK_TOP_Y, 48, this.asphaltMat, 'ASPHALT');
+    this.blueprint.miniMapRects.push({ x: -128, z: 128, width: 48, depth: 48, kind: 'industrial' });
+    this.buildStructuredBuilding({ x: -136, z: 140, w: 22, d: 14, h: 8.5, facade: 'industrial', roofColor: 0x454a50, hasHvac: true });
     this.placeCrateCluster(-114, 140, SIDEWALK_TOP_Y);
     this.placeDumpster(-144, 114, SIDEWALK_TOP_Y);
+    this.blueprint.npcAnchors.push({ x: -112, y: SIDEWALK_TOP_Y, z: 120, district: 'industrial', behavior: 'worker_idle' });
+  }
+
+  private placeTrafficSignal(x: number, z: number, yaw: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, SIDEWALK_TOP_Y, z);
+    group.rotation.y = yaw;
+
+    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.15, 5.4, 6)), this.darkMetalMat);
+    pole.position.y = 2.7;
+    group.add(pole);
+
+    const arm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.14, 2.2)), this.darkMetalMat);
+    arm.position.set(0, 5.2, 1.0);
+    group.add(arm);
+
+    const housing = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.4, 1.1, 0.36)), this.darkMetalMat);
+    housing.position.set(0, 4.75, 1.9);
+    group.add(housing);
+
+    const redLamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.42)), this.signalRedMat);
+    redLamp.position.set(0, 5.05, 1.9);
+    group.add(redLamp);
+
+    const greenLamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.42)), this.signalGreenMat);
+    greenLamp.position.set(0, 4.45, 1.9);
+    group.add(greenLamp);
+
+    this.rootGroup.add(group);
+    this.physics.addStaticCylinder({
+      id: `signal-${x}-${z}`,
+      centerX: x,
+      centerY: SIDEWALK_TOP_Y + 2.7,
+      centerZ: z,
+      radius: 0.2,
+      halfHeight: 2.7,
+      surface: 'PROP',
+    });
+  }
+
+  private placeRoadSign(x: number, z: number, groundY: number, yaw: number, signColor: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, groundY, z);
+    group.rotation.y = yaw;
+
+    const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 6)), this.darkMetalMat);
+    post.position.y = 1.35;
+    group.add(post);
+
+    const panel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.6, 0.75, 0.1)), this.getTintMat(signColor, 0.5));
+    panel.position.y = 2.6;
+    group.add(panel);
+
+    this.rootGroup.add(group);
+  }
+
+  private placeTrashBin(x: number, z: number, groundY: number): void {
+    const bin = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.32, 0.28, 0.85, 8)),
+      this.getTintMat(0x284e3d, 0.75),
+    );
+    bin.position.set(x, groundY + 0.42, z);
+    this.rootGroup.add(bin);
   }
 
   private placeFireHydrant(x: number, z: number, groundY: number): void {
-    const hydrantMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xc92c24, roughness: 0.45 }),
-    );
-    const body = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.72, 8)),
-      hydrantMat,
-    );
+    const hydrantMat = this.getTintMat(0xc92c24, 0.45);
+    const body = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.72, 8)), hydrantMat);
     body.position.set(x, groundY + 0.36, z);
     body.castShadow = true;
     this.rootGroup.add(body);
 
-    const cap = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.1, 0.18, 0.16, 8)),
-      this.darkMetalMat,
-    );
+    const cap = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.1, 0.18, 0.16, 8)), this.darkMetalMat);
     cap.position.set(x, groundY + 0.78, z);
     this.rootGroup.add(cap);
 
@@ -1217,7 +896,7 @@ export class CityBuilder {
     });
   }
 
-  private buildStructuredBuilding(spec: BuildingSpec): void {
+  private buildStructuredBuilding(spec: StructuredBuildingSpec): void {
     const baseY = spec.baseY ?? SIDEWALK_TOP_Y;
     const facadeMat = this.facadeMaterials[spec.facade];
 
@@ -1244,120 +923,92 @@ export class CityBuilder {
     });
 
     const roofY = baseY + spec.h;
-    const roofMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: spec.roofColor, roughness: 0.9 }),
-    );
-
-    // Roof cap slab
-    const roofCap = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(spec.w + 0.35, 0.45, spec.d + 0.35)),
-      roofMat,
-    );
+    const roofMat = this.getTintMat(spec.roofColor, 0.9);
+    const roofCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w + 0.35, 0.45, spec.d + 0.35)), roofMat);
     roofCap.position.set(spec.x, roofY + 0.12, spec.z);
-    roofCap.castShadow = true;
+    roofCap.castShadow = false;
     roofCap.receiveShadow = true;
     this.rootGroup.add(roofCap);
 
     if (spec.hasParapet) {
-      const parapet = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(spec.w + 0.5, 0.75, spec.d + 0.5)),
-        this.concreteMat,
-      );
+      const parapet = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w + 0.5, 0.75, spec.d + 0.5)), this.concreteMat);
       parapet.position.set(spec.x, roofY + 0.35, spec.z);
-      parapet.castShadow = true;
       this.rootGroup.add(parapet);
     }
 
     if (spec.hasHvac) {
-      const hvac = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(3.2, 1.5, 2.4)),
-        this.darkMetalMat,
-      );
+      const hvac = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 1.5, 2.4)), this.darkMetalMat);
       hvac.position.set(spec.x - spec.w * 0.2, roofY + 1.15, spec.z + spec.d * 0.15);
-      hvac.castShadow = true;
       this.rootGroup.add(hvac);
     }
 
     if (spec.hasWaterTower) {
       const towerBaseX = spec.x + spec.w * 0.22;
       const towerBaseZ = spec.z - spec.d * 0.2;
-      const legs = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(1.1, 1.4, 2.0, 6)),
-        this.darkMetalMat,
-      );
+      const legs = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.1, 1.4, 2.0, 6)), this.darkMetalMat);
       legs.position.set(towerBaseX, roofY + 1.4, towerBaseZ);
-      legs.castShadow = true;
       this.rootGroup.add(legs);
 
-      const tank = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(1.4, 1.4, 2.5, 10)),
-        this.crateMat,
-      );
+      const tank = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.4, 1.4, 2.5, 8)), this.crateMat);
       tank.position.set(towerBaseX, roofY + 3.5, towerBaseZ);
-      tank.castShadow = true;
       this.rootGroup.add(tank);
 
-      const cone = new THREE.Mesh(
-        this.trackGeo(new THREE.ConeGeometry(1.55, 1.0, 10)),
-        this.darkMetalMat,
-      );
+      const cone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.55, 1.0, 8)), this.darkMetalMat);
       cone.position.set(towerBaseX, roofY + 5.2, towerBaseZ);
       this.rootGroup.add(cone);
     }
 
     if (spec.awningColor !== undefined) {
-      const awningMat = this.trackMat(
-        new THREE.MeshStandardMaterial({ color: spec.awningColor, roughness: 0.75 }),
-      );
-      const awning = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(spec.w * 0.6, 0.35, 2.0)),
-        awningMat,
-      );
+      const awningMat = this.getTintMat(spec.awningColor, 0.75);
+      const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w * 0.6, 0.35, 2.0)), awningMat);
       awning.position.set(spec.x, baseY + 3.4, spec.z + spec.d / 2 + 0.9);
       awning.rotation.x = 0.18;
-      awning.castShadow = true;
       this.rootGroup.add(awning);
+    }
+
+    if (spec.neonAccentColor !== undefined) {
+      const neonMat =
+        spec.neonAccentColor === 0x2ef2ff
+          ? this.neonCyanMat
+          : spec.neonAccentColor === 0xffba2b
+            ? this.neonGoldMat
+            : this.neonPinkMat;
+      const strip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w * 0.74, 0.42, 0.25)), neonMat);
+      strip.position.set(spec.x, baseY + 4.4, spec.z + spec.d / 2 + 0.16);
+      this.rootGroup.add(strip);
     }
   }
 
-  private placeTree(x: number, z: number, groundY: number, scale = 1.0): void {
+  private placeTree(x: number, z: number, groundY: number, scale = 1.0, withCollider = true): void {
     const trunkH = 3.2 * scale;
     const trunkR = 0.28 * scale;
 
-    const trunk = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.75, trunkR, trunkH, 7)),
-      this.barkMat,
-    );
+    const trunk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.75, trunkR, trunkH, 7)), this.barkMat);
     trunk.position.set(x, groundY + trunkH / 2, z);
     trunk.castShadow = true;
     trunk.receiveShadow = true;
     this.rootGroup.add(trunk);
 
-    const canopy1 = new THREE.Mesh(
-      this.trackGeo(new THREE.DodecahedronGeometry(1.9 * scale, 0)),
-      this.foliageMatA,
-    );
+    const canopy1 = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(1.9 * scale, 0)), this.foliageMatA);
     canopy1.position.set(x, groundY + trunkH + 1.1 * scale, z);
     canopy1.castShadow = true;
     this.rootGroup.add(canopy1);
 
-    const canopy2 = new THREE.Mesh(
-      this.trackGeo(new THREE.DodecahedronGeometry(1.35 * scale, 0)),
-      this.foliageMatB,
-    );
+    const canopy2 = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(1.35 * scale, 0)), this.foliageMatB);
     canopy2.position.set(x + 0.55 * scale, groundY + trunkH + 2.0 * scale, z - 0.35 * scale);
-    canopy2.castShadow = true;
     this.rootGroup.add(canopy2);
 
-    this.physics.addStaticCylinder({
-      id: `tree-${x}-${z}`,
-      centerX: x,
-      centerY: groundY + trunkH / 2,
-      centerZ: z,
-      radius: trunkR * 1.25,
-      halfHeight: trunkH / 2,
-      surface: 'PROP',
-    });
+    if (withCollider) {
+      this.physics.addStaticCylinder({
+        id: `tree-${x}-${z}`,
+        centerX: x,
+        centerY: groundY + trunkH / 2,
+        centerZ: z,
+        radius: trunkR * 1.25,
+        halfHeight: trunkH / 2,
+        surface: 'PROP',
+      });
+    }
   }
 
   private placeStreetLight(x: number, z: number, yaw: number): void {
@@ -1366,30 +1017,19 @@ export class CityBuilder {
     group.rotation.y = yaw;
 
     const poleH = 6.2;
-    const pole = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.1, 0.16, poleH, 8)),
-      this.darkMetalMat,
-    );
+    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.1, 0.16, poleH, 6)), this.darkMetalMat);
     pole.position.y = poleH / 2;
-    pole.castShadow = true;
     group.add(pole);
 
-    const arm = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.14, 0.14, 1.8)),
-      this.darkMetalMat,
-    );
+    const arm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.14, 1.8)), this.darkMetalMat);
     arm.position.set(0, poleH - 0.1, 0.85);
     group.add(arm);
 
-    const bulb = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.32, 0.14, 0.55)),
-      this.lampGlowMat,
-    );
+    const bulb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.14, 0.55)), this.lampGlowMat);
     bulb.position.set(0, poleH - 0.2, 1.65);
     group.add(bulb);
 
     this.rootGroup.add(group);
-
     this.physics.addStaticCylinder({
       id: `lamp-${x}-${z}`,
       centerX: x,
@@ -1401,106 +1041,60 @@ export class CityBuilder {
     });
   }
 
-  private placeBench(x: number, z: number, yaw: number, groundY: number): void {
+  private placeBench(x: number, z: number, yaw: number, groundY: number, withCollider = true): void {
     const benchGroup = new THREE.Group();
     benchGroup.position.set(x, groundY, z);
     benchGroup.rotation.y = yaw;
 
-    const seat = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.2, 0.14, 0.65)),
-      this.crateMat,
-    );
+    const seat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.14, 0.65)), this.crateMat);
     seat.position.set(0, 0.48, 0);
-    seat.castShadow = true;
     benchGroup.add(seat);
 
-    const back = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.2, 0.55, 0.12)),
-      this.crateMat,
-    );
+    const back = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.55, 0.12)), this.crateMat);
     back.position.set(0, 0.82, -0.26);
-    back.castShadow = true;
     benchGroup.add(back);
 
     for (const lx of [-0.9, 0.9]) {
-      const leg = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.14, 0.48, 0.58)),
-        this.darkMetalMat,
-      );
+      const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.48, 0.58)), this.darkMetalMat);
       leg.position.set(lx, 0.24, 0);
       benchGroup.add(leg);
     }
 
     this.rootGroup.add(benchGroup);
+    if (withCollider && Math.hypot(x, z) < 110) {
+      const isRotated = Math.abs(Math.sin(yaw)) > 0.7;
+      this.physics.addStaticBox({
+        id: `bench-${x}-${z}`,
+        centerX: x,
+        centerY: groundY + 0.45,
+        centerZ: z,
+        halfX: isRotated ? 0.4 : 1.15,
+        halfY: 0.45,
+        halfZ: isRotated ? 1.15 : 0.4,
+        surface: 'PROP',
+      });
+    }
+  }
 
-    const isRotated = Math.abs(Math.sin(yaw)) > 0.7;
+  private placeCrateCluster(x: number, z: number, groundY: number): void {
+    this.addVisualBoxOnly(x - 0.8, groundY, z, 1.3, 1.2, 1.3, this.crateMat, true);
+    this.addVisualBoxOnly(x + 0.65, groundY, z + 0.2, 1.1, 0.95, 1.1, this.crateMat, true);
+    this.addVisualBoxOnly(x - 0.65, groundY + 1.2, z, 1.0, 0.95, 1.0, this.crateMat, true);
     this.physics.addStaticBox({
-      id: `bench-${x}-${z}`,
-      centerX: x,
-      centerY: groundY + 0.45,
-      centerZ: z,
-      halfX: isRotated ? 0.4 : 1.15,
-      halfY: 0.45,
-      halfZ: isRotated ? 1.15 : 0.4,
+      id: `crate-cluster-${x}-${z}`,
+      centerX: x - 0.1,
+      centerY: groundY + 1.05,
+      centerZ: z + 0.05,
+      halfX: 1.35,
+      halfY: 1.05,
+      halfZ: 0.75,
       surface: 'PROP',
     });
   }
 
-  private placeCrateCluster(x: number, z: number, groundY: number): void {
-    this.addStaticBoxVisualAndCollider(
-      `crate-a-${x}-${z}`,
-      x - 0.8,
-      groundY,
-      z,
-      1.3,
-      1.2,
-      1.3,
-      this.crateMat,
-      'PROP',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      `crate-b-${x}-${z}`,
-      x + 0.65,
-      groundY,
-      z + 0.2,
-      1.1,
-      0.95,
-      1.1,
-      this.crateMat,
-      'PROP',
-      true,
-    );
-    this.addStaticBoxVisualAndCollider(
-      `crate-c-${x}-${z}`,
-      x - 0.65,
-      groundY + 1.2,
-      z,
-      1.0,
-      0.95,
-      1.0,
-      this.crateMat,
-      'PROP',
-      true,
-    );
-  }
-
   private placeDumpster(x: number, z: number, groundY: number): void {
-    const greenMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x2c523b, roughness: 0.7 }),
-    );
-    this.addStaticBoxVisualAndCollider(
-      `dumpster-${x}-${z}`,
-      x,
-      groundY,
-      z,
-      2.6,
-      1.45,
-      1.6,
-      greenMat,
-      'PROP',
-      true,
-    );
+    const greenMat = this.getTintMat(0x2c523b, 0.7);
+    this.addStaticBoxVisualAndCollider(`dumpster-${x}-${z}`, x, groundY, z, 2.6, 1.45, 1.6, greenMat, 'PROP', true);
   }
 
   private placeBillboard(x: number, z: number, groundY: number, yaw: number): void {
@@ -1508,34 +1102,20 @@ export class CityBuilder {
     group.position.set(x, groundY, z);
     group.rotation.y = yaw;
 
-    const post = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.28, 0.35, 6.2, 8)),
-      this.darkMetalMat,
-    );
+    const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.28, 0.35, 6.2, 6)), this.darkMetalMat);
     post.position.y = 3.1;
-    post.castShadow = true;
     group.add(post);
 
-    const boardMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xebac38, roughness: 0.6 }),
-    );
-    const board = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(7.2, 3.2, 0.35)),
-      boardMat,
-    );
+    const boardMat = this.getTintMat(0xebac38, 0.6);
+    const board = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 3.2, 0.35)), boardMat);
     board.position.y = 6.8;
-    board.castShadow = true;
     group.add(board);
 
-    const frame = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(7.5, 3.5, 0.2)),
-      this.darkMetalMat,
-    );
+    const frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.5, 3.5, 0.2)), this.darkMetalMat);
     frame.position.set(0, 6.8, -0.14);
     group.add(frame);
 
     this.rootGroup.add(group);
-
     this.physics.addStaticCylinder({
       id: `billboard-${x}-${z}`,
       centerX: x,

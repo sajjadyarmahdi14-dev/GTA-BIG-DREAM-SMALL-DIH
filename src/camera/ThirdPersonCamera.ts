@@ -36,7 +36,7 @@ export class ThirdPersonCamera {
   private rayDir = new THREE.Vector3();
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(60, aspect, 0.15, 580);
+    this.camera = new THREE.PerspectiveCamera(60, aspect, 0.15, 540);
   }
 
   public getYaw(): number {

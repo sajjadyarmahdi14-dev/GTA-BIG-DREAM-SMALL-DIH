@@ -111,10 +111,10 @@ export class CrimeWantedSystem {
 
     for (const r of ROAD_CENTERS) {
       const candidates = [
-        { x: r + 3.2, z: Math.max(-150, Math.min(150, playerZ + (playerZ > 0 ? -42 : 42))) },
-        { x: r - 3.2, z: Math.max(-150, Math.min(150, playerZ + (playerZ < 0 ? 42 : -42))) },
-        { x: Math.max(-150, Math.min(150, playerX + (playerX > 0 ? -42 : 42))), z: r + 3.2 },
-        { x: Math.max(-150, Math.min(150, playerX + (playerX < 0 ? 42 : -42))), z: r - 3.2 },
+        { x: r + 3.2, z: Math.max(-352, Math.min(352, playerZ + (playerZ > 0 ? -42 : 42))) },
+        { x: r - 3.2, z: Math.max(-352, Math.min(352, playerZ + (playerZ < 0 ? 42 : -42))) },
+        { x: Math.max(-352, Math.min(352, playerX + (playerX > 0 ? -42 : 42))), z: r + 3.2 },
+        { x: Math.max(-352, Math.min(352, playerX + (playerX < 0 ? 42 : -42))), z: r - 3.2 },
       ];
       for (const c of candidates) {
         const d = Math.hypot(c.x - playerX, c.z - playerZ);
