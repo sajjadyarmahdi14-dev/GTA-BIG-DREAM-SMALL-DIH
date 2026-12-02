@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { DistrictKind, RegionalNpcAnchor, TimePhase } from '../core/Types.ts';
+import type { DistrictKind, RegionalNpcAnchor, TimePhase, WorldBenchAnchor } from '../core/Types.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { Vehicle } from '../vehicles/Vehicle.ts';
 import { SIDEWALK_TOP_Y, getDistrictKindAt } from '../world/WorldMapData.ts';
@@ -158,6 +158,8 @@ export class NPCManager {
   private appearanceBuilder = new NPCAppearanceBuilder();
   private npcs: NPCEntity[] = [];
   private regionalAnchors: RegionalNpcAnchor[] = [];
+  private benchAnchors: WorldBenchAnchor[] = [];
+  private exteriorHidden = false;
   private chatCheckTimer = 1.8;
   private regionalPoolTimer = 0.75;
   private lastStreamX = 0;
@@ -171,8 +173,12 @@ export class NPCManager {
     this.physics = physics;
   }
 
-  public spawnInitialPopulation(anchors: RegionalNpcAnchor[] = []): void {
+  public spawnInitialPopulation(
+    anchors: RegionalNpcAnchor[] = [],
+    benches: WorldBenchAnchor[] = [],
+  ): void {
     this.regionalAnchors = anchors;
+    this.benchAnchors = benches;
 
     for (const spec of SPECIAL_SPAWNS) {
       this.spawnFromSpec(spec);
@@ -639,6 +645,15 @@ export class NPCManager {
     return out;
   }
 
+  public setExteriorHidden(hidden: boolean): void {
+    this.exteriorHidden = hidden;
+    if (hidden) {
+      for (const npc of this.npcs) {
+        npc.mesh.root.visible = false;
+      }
+    }
+  }
+
   public update(
     dt: number,
     playerX: number,
@@ -650,6 +665,9 @@ export class NPCManager {
     wantedLevel: number,
     timePhase: TimePhase = 'DAY',
   ): NPCFrameEvents {
+    if (this.exteriorHidden) {
+      return { playerHitDamage: 0, playerHitByCop: false };
+    }
     let playerHitDamage = 0;
     let playerHitByCop = false;
 
@@ -890,10 +908,59 @@ export class NPCManager {
         );
         horizSpeed = res.horizSpeed;
         if (distGoal < 0.75 || npc.stateTimer <= 0 || res.stuck) {
-          npc.state = 'Idle';
-          // Sajjad poses longer at park; Amir smokes longer at alley
-          npc.stateTimer =
-            npc.spec.role === 'special' ? 5.5 + Math.random() * 4.5 : 2.5 + Math.random() * 4.0;
+          // Contextual environmental activities outdoors (bench sitting, club dancing, park calisthenics)
+          let pickedContextual = false;
+          if (npc.spec.role === 'pedestrian' && npc.spec.personality !== 'nervous') {
+            for (const b of this.benchAnchors) {
+              if (Math.hypot(b.x - npc.x, b.z - npc.z) < 3.8 && Math.random() < 0.55) {
+                npc.state = 'Sitting';
+                npc.stateTimer = 7.5 + Math.random() * 5.0;
+                npc.collider.setEnabled(false);
+                npc.setPosition(b.x, b.y + NPC_BOTTOM_OFFSET, b.z);
+                npc.yaw = b.yaw + Math.PI;
+                npc.vx = 0;
+                npc.vz = 0;
+                npc.syncVisualPosition();
+                pickedContextual = true;
+                break;
+              }
+            }
+          }
+          if (!pickedContextual) {
+            if (
+              npc.spec.role === 'pedestrian' &&
+              (timePhase === 'EVENING' || timePhase === 'NIGHT') &&
+              getDistrictKindAt(npc.x, npc.z) === 'nightlife' &&
+              Math.random() < 0.6
+            ) {
+              npc.state = 'Dancing';
+              npc.stateTimer = 6.0 + Math.random() * 4.5;
+            } else if (npc.spec.specialId === 'sajjad' && Math.random() < 0.45) {
+              npc.state = 'WorkingOut';
+              npc.stateTimer = 5.0 + Math.random() * 3.0;
+            } else {
+              npc.state = 'Idle';
+              // Sajjad poses longer at park; Amir smokes longer at alley
+              npc.stateTimer =
+                npc.spec.role === 'special' ? 5.5 + Math.random() * 4.5 : 2.5 + Math.random() * 4.0;
+            }
+          }
+        }
+      } else if (npc.state === 'Sitting' || npc.state === 'Dancing' || npc.state === 'WorkingOut') {
+        npc.vx = 0;
+        npc.vz = 0;
+        if (npc.stateTimer <= 0) {
+          if (npc.state === 'Sitting') {
+            // Step gently forward off the bench seat onto walkable ground
+            npc.collider.setEnabled(true);
+            npc.setPosition(
+              npc.x - Math.sin(npc.yaw) * 0.9,
+              npc.y,
+              npc.z - Math.cos(npc.yaw) * 0.9,
+            );
+          }
+          npc.state = 'Wandering';
+          npc.pickNewWanderTarget();
         }
       } else {
         // Idle

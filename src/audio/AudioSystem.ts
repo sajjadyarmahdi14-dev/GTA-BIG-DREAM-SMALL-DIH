@@ -1,4 +1,5 @@
 import type { SurfaceType } from '../core/Types.ts';
+import type { InteriorKind } from '../interiors/InteriorTypes.ts';
 
 export class AudioSystem {
   private ctx: AudioContext | null = null;
@@ -6,7 +7,11 @@ export class AudioSystem {
   private ambientGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private volume = 0.7;
+  private muted = false;
   private paused = false;
+  private envMode: 'exterior' | InteriorKind = 'exterior';
+  private clubBeatTimer: number | null = null;
+  private beatStep = 0;
 
   public getContext(): AudioContext | null {
     return this.ctx;
@@ -22,6 +27,14 @@ export class AudioSystem {
 
   public getVolume(): number {
     return this.volume;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public getActiveEnvironment(): 'exterior' | InteriorKind {
+    return this.envMode;
   }
 
   public unlock(): void {
@@ -40,11 +53,14 @@ export class AudioSystem {
     try {
       this.ctx = new AudioCtor();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.volume;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
       this.masterGain.connect(this.ctx.destination);
 
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       this.startCityAmbience();
+      if (this.envMode === 'nightlife') {
+        this.startClubBeat();
+      }
     } catch {
       this.ctx = null;
       this.masterGain = null;
@@ -88,18 +104,84 @@ export class AudioSystem {
   public setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
     }
   }
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
-    if (this.ambientGain && this.ctx) {
-      this.ambientGain.gain.setTargetAtTime(
-        paused ? 0.0 : 0.055,
-        this.ctx.currentTime,
-        0.08,
-      );
+    this.refreshAmbientGain();
+  }
+
+  public setEnvironmentAudio(mode: 'exterior' | InteriorKind): void {
+    if (this.envMode === mode) return;
+    this.envMode = mode;
+    this.refreshAmbientGain();
+    if (mode === 'nightlife') {
+      this.startClubBeat();
+    } else {
+      this.stopClubBeat();
+    }
+  }
+
+  private refreshAmbientGain(): void {
+    if (!this.ambientGain || !this.ctx) return;
+    let target = 0.055;
+    if (this.paused) {
+      target = 0;
+    } else if (this.envMode === 'nightlife') {
+      target = 0.035;
+    } else if (this.envMode !== 'exterior') {
+      target = 0.024;
+    }
+    this.ambientGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+  }
+
+  private startClubBeat(): void {
+    if (this.clubBeatTimer !== null) return;
+    const bassFreqs = [65.41, 65.41, 77.78, 87.31, 65.41, 65.41, 98.0, 87.31];
+    this.clubBeatTimer = window.setInterval(() => {
+      if (this.paused || this.muted || this.volume <= 0.01) return;
+      if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      const step = this.beatStep % bassFreqs.length;
+      this.beatStep += 1;
+
+      // Sub kick + synth bass note on beat
+      const osc = this.ctx.createOscillator();
+      osc.type = step % 2 === 0 ? 'triangle' : 'sawtooth';
+      const freq = bassFreqs[step];
+      osc.frequency.setValueAtTime(step % 2 === 0 ? freq * 1.45 : freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq, now + 0.06);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = step % 2 === 0 ? 320 : 480;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.085, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.22);
+    }, 240);
+  }
+
+  private stopClubBeat(): void {
+    if (this.clubBeatTimer !== null) {
+      window.clearInterval(this.clubBeatTimer);
+      this.clubBeatTimer = null;
     }
   }
 
@@ -131,6 +213,10 @@ export class AudioSystem {
         break;
       case 'PROP':
         freq = 540;
+        break;
+      case 'INDOOR':
+        freq = 1040;
+        peak *= 0.85;
         break;
     }
     filter.frequency.value = freq * (0.92 + Math.random() * 0.16);
@@ -309,5 +395,70 @@ export class AudioSystem {
       osc.start(now + idx * 0.09);
       osc.stop(now + idx * 0.09 + 0.3);
     });
+  }
+
+  public playDoorTransition(entering = true): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(entering ? 240 : 320, now);
+    osc.frequency.exponentialRampToValueAtTime(entering ? 420 : 190, now + 0.14);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playCashRegister(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    [880, 1174.66].forEach((freq, idx) => {
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+      const gain = this.ctx!.createGain();
+      gain.gain.setValueAtTime(0.11, now + idx * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.16);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(now + idx * 0.06);
+      osc.stop(now + idx * 0.06 + 0.18);
+    });
+  }
+
+  public playConsumeItem(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.12);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playWorkoutRep(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(175, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
   }
 }

@@ -14,6 +14,7 @@ function detectDefaultQuality(): QualityTier {
 const DEFAULT_SETTINGS: GameSettings = {
   mouseSensitivity: 1.0,
   masterVolume: 0.7,
+  muted: false,
   invertY: false,
   quality: detectDefaultQuality(),
   touchControls: 'auto',
@@ -59,6 +60,10 @@ export class SettingsManager {
           typeof parsed.masterVolume === 'number'
             ? clamp(parsed.masterVolume, 0, 1)
             : DEFAULT_SETTINGS.masterVolume,
+        muted:
+          typeof parsed.muted === 'boolean'
+            ? parsed.muted
+            : DEFAULT_SETTINGS.muted,
         invertY:
           typeof parsed.invertY === 'boolean'
             ? parsed.invertY

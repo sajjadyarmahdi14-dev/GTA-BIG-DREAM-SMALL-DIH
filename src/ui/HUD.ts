@@ -31,8 +31,13 @@ export class HUD {
 
   private interactionPrompt: HTMLButtonElement;
   private promptVehicleName: HTMLElement;
+  private activityPrompt: HTMLButtonElement;
+  private promptActivityText: HTMLElement;
   private talkPrompt: HTMLButtonElement;
   private promptTalkName: HTMLElement;
+  private packBtn: HTMLButtonElement;
+  private muteBtn: HTMLButtonElement;
+  private transitionCurtain: HTMLElement;
   private wantedRow: HTMLElement;
   private wantedStars: HTMLElement;
   private wantedStateEl: HTMLElement;
@@ -51,9 +56,12 @@ export class HUD {
   private lastHp = -1;
   private lastStam = -1;
   private lastInteractKey = '';
+  private lastActivityKey = '';
   private lastTalkKey = '';
   private lastWantedKey = '';
   private lastBarkKey = '';
+  private lastMutedState = false;
+  private transitionTimeoutId: number | null = null;
   private lastDrivingMode = false;
   private pointerLocked = false;
 
@@ -61,6 +69,8 @@ export class HUD {
     blueprint: WorldBlueprint,
     onPromptClick?: () => void,
     onTalkPromptClick?: () => void,
+    onPackClick?: () => void,
+    onMuteClick?: () => void,
   ) {
     this.hudRoot = this.requireEl('hud');
     this.moneyEl = this.requireEl('hud-money');
@@ -95,6 +105,24 @@ export class HUD {
     if (onTalkPromptClick) {
       this.talkPrompt.addEventListener('click', onTalkPromptClick);
     }
+
+    this.activityPrompt = this.requireEl('activity-prompt') as HTMLButtonElement;
+    this.promptActivityText = this.requireEl('prompt-activity-text');
+    if (onTalkPromptClick) {
+      this.activityPrompt.addEventListener('click', onTalkPromptClick);
+    }
+
+    this.packBtn = this.requireEl('btn-hud-pack') as HTMLButtonElement;
+    if (onPackClick) {
+      this.packBtn.addEventListener('click', onPackClick);
+    }
+
+    this.muteBtn = this.requireEl('btn-hud-mute') as HTMLButtonElement;
+    if (onMuteClick) {
+      this.muteBtn.addEventListener('click', onMuteClick);
+    }
+
+    this.transitionCurtain = this.requireEl('transition-curtain');
 
     this.wantedRow = this.requireEl('hud-wanted-row');
     this.wantedStars = this.requireEl('hud-wanted-stars');
@@ -149,7 +177,8 @@ export class HUD {
         `<span>${lookHint}</span><span class="sep">•</span>` +
         `<span><b>WASD</b> Move</span><span class="sep">•</span>` +
         `<span><b>Shift</b> Sprint</span><span class="sep">•</span>` +
-        `<span><b>E</b> Talk</span><span class="sep">•</span>` +
+        `<span><b>E</b> Enter / Talk</span><span class="sep">•</span>` +
+        `<span><b>I</b> Pack</span><span class="sep">•</span>` +
         `<span><b>Q/Click</b> Punch</span><span class="sep">•</span>` +
         `<span><b>G</b> Companion</span><span class="sep">•</span>` +
         `<span><b>F</b> Enter Car</span><span class="sep">•</span>` +
@@ -179,6 +208,36 @@ export class HUD {
     } else {
       this.talkPrompt.classList.add('hidden');
     }
+  }
+
+  public setActivityPrompt(actionText: string | null): void {
+    const next = actionText && !this.lastDrivingMode ? actionText : '';
+    if (next === this.lastActivityKey) return;
+    this.lastActivityKey = next;
+    if (next) {
+      this.promptActivityText.textContent = next;
+      this.activityPrompt.classList.remove('hidden');
+    } else {
+      this.activityPrompt.classList.add('hidden');
+    }
+  }
+
+  public setMutedState(muted: boolean): void {
+    if (muted === this.lastMutedState && this.muteBtn.textContent) return;
+    this.lastMutedState = muted;
+    this.muteBtn.textContent = muted ? 'MUTED' : 'AUDIO ON';
+    this.muteBtn.classList.toggle('is-muted', muted);
+  }
+
+  public flashTransition(holdMs = 240): void {
+    if (this.transitionTimeoutId !== null) {
+      window.clearTimeout(this.transitionTimeoutId);
+    }
+    this.transitionCurtain.classList.add('is-active');
+    this.transitionTimeoutId = window.setTimeout(() => {
+      this.transitionCurtain.classList.remove('is-active');
+      this.transitionTimeoutId = null;
+    }, holdMs);
   }
 
   public setWantedState(level: number, evading: boolean): void {
@@ -218,6 +277,7 @@ export class HUD {
     npcs: readonly NPCMiniMapMarker[] = [],
     missionMarker: MissionRadarMarker | null = null,
     timeLabel = '15:30 • DAY',
+    interiorInfo: { title: string; roomW: number; roomD: number; localX: number; localZ: number; exitZ: number } | null = null,
   ): void {
     const isDriving = driving !== null;
     if (isDriving !== this.lastDrivingMode) {
@@ -226,6 +286,7 @@ export class HUD {
       this.staminaRow.classList.toggle('hidden', isDriving);
       if (isDriving) {
         this.interactionPrompt.classList.add('hidden');
+        this.activityPrompt.classList.add('hidden');
         this.talkPrompt.classList.add('hidden');
       }
       this.refreshControlsBanner();
@@ -259,9 +320,10 @@ export class HUD {
       }
     }
 
-    if (telemetry.district !== this.lastDistrict) {
-      this.lastDistrict = telemetry.district;
-      this.districtEl.textContent = telemetry.district;
+    const districtLabel = interiorInfo ? interiorInfo.title.toUpperCase() : telemetry.district;
+    if (districtLabel !== this.lastDistrict) {
+      this.lastDistrict = districtLabel;
+      this.districtEl.textContent = districtLabel;
     }
 
     if (timeLabel !== this.lastTimeText) {
@@ -316,6 +378,6 @@ export class HUD {
       }
     }
 
-    this.miniMap.render(telemetry.x, telemetry.z, telemetry.yaw, cameraYaw, vehicles, npcs, missionMarker, isDriving);
+    this.miniMap.render(telemetry.x, telemetry.z, telemetry.yaw, cameraYaw, vehicles, npcs, missionMarker, isDriving, interiorInfo);
   }
 }

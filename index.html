@@ -60,6 +60,10 @@
             <span id="hud-speed">0.0 m/s • IDLE</span>
           </div>
           <div class="hud-coords" id="hud-coords">X 0.0 • Y 0.0 • Z 0.0 • 60 FPS</div>
+          <div class="hud-quick-actions">
+            <button id="btn-hud-pack" class="hud-quick-btn" type="button">PACK (I)</button>
+            <button id="btn-hud-mute" class="hud-quick-btn" type="button">AUDIO ON</button>
+          </div>
           <div id="companion-hud" class="companion-hud hidden">
             <div class="companion-info">
               <span id="companion-name" class="companion-name">Companion</span>
@@ -112,6 +116,9 @@
         <div class="prompt-stack">
           <button id="mission-prompt" class="interaction-prompt mission-prompt hidden" type="button">
             Press <b>E</b> to <span id="prompt-mission-text">Start Mission</span>
+          </button>
+          <button id="activity-prompt" class="interaction-prompt activity-prompt hidden" type="button">
+            Press <b>E</b> to <span id="prompt-activity-text">Interact</span>
           </button>
           <button id="talk-prompt" class="interaction-prompt talk-prompt hidden" type="button">
             Press <b>E</b> to talk to <span id="prompt-talk-name">NPC</span>
@@ -190,6 +197,25 @@
         </div>
       </div>
 
+      <div id="activity-modal-overlay" class="activity-modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="activity-modal-card">
+          <div class="activity-modal-header">
+            <div>
+              <h2 id="activity-modal-title" class="activity-modal-title">Shop</h2>
+              <p id="activity-modal-sub" class="activity-modal-sub">Items</p>
+            </div>
+            <div class="activity-modal-right">
+              <div id="activity-modal-balance" class="activity-modal-balance">$0 • HP 100</div>
+              <button id="btn-activity-close" class="btn-secondary activity-close-btn" type="button">Close (Esc)</button>
+            </div>
+          </div>
+          <div id="activity-modal-status" class="activity-modal-status hidden"></div>
+          <div id="activity-modal-body" class="activity-modal-body"></div>
+        </div>
+      </div>
+
+      <div id="transition-curtain" class="transition-curtain"></div>
+
       <div id="perf-overlay" class="perf-overlay hidden" aria-live="off">
         <div class="perf-title">PERF DIAGNOSTICS (F3)</div>
         <pre id="perf-overlay-body" class="perf-body"></pre>
@@ -221,8 +247,8 @@
         <div class="pause-panel">
           <div class="pause-header">
             <span class="pause-badge">PAUSED</span>
-            <h2 id="pause-title">JELLY CITY • PHASE 5</h2>
-            <p class="pause-subtitle">Multi-District City, Day-Night Cycle &amp; Open World</p>
+            <h2 id="pause-title">JELLY CITY • PHASE 7</h2>
+            <p class="pause-subtitle">Living City, Enterable Venues &amp; Urban Activities</p>
             <p id="pause-mission-summary" class="pause-mission-summary">Story: 0 / 3 Missions Completed</p>
           </div>
 
@@ -239,6 +265,11 @@
                 Master Audio Volume <span id="val-volume">70%</span>
               </label>
               <input id="setting-volume" type="range" min="0" max="100" step="5" value="70" />
+            </div>
+
+            <div class="setting-item setting-inline">
+              <label for="setting-muted">Mute All Audio</label>
+              <input id="setting-muted" type="checkbox" />
             </div>
 
             <div class="setting-item setting-inline">
@@ -285,7 +316,8 @@
             <div><kbd>Mouse</kbd> Look / Wheel Zoom</div>
             <div><kbd>Shift</kbd> Sprint / Boost</div>
             <div><kbd>Space</kbd> Jump / Handbrake</div>
-            <div><kbd>E</kbd> Talk to NPCs</div>
+            <div><kbd>E</kbd> Interact / Enter / Talk</div>
+            <div><kbd>I</kbd> Pack &amp; Stats</div>
             <div><kbd>Q / LMB</kbd> Melee Punch</div>
             <div><kbd>G</kbd> Companion Wait/Follow</div>
             <div><kbd>F</kbd> Enter / Exit Vehicle</div>

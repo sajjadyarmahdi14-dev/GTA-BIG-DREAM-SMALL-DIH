@@ -177,6 +177,15 @@ export class NPCEntity {
     this.syncVisualPosition();
   }
 
+  public setPosition(x: number, centerY: number, z: number): void {
+    this.x = x;
+    this.y = centerY;
+    this.z = z;
+    this.groundY = centerY - NPC_BOTTOM_OFFSET;
+    this.body.setTranslation({ x, y: centerY, z }, true);
+    this.syncVisualPosition();
+  }
+
   public replaceVisualMesh(newMesh: BuiltNPCMesh, appearance: NPCAppearanceConfig, scene: THREE.Scene): void {
     const wasVisible = this.mesh.root.visible;
     scene.remove(this.mesh.root);
@@ -199,6 +208,9 @@ export class NPCEntity {
   ): { knockedOut: boolean; foughtBack: boolean } {
     if (this.state === 'Incapacitated') {
       return { knockedOut: false, foughtBack: false };
+    }
+    if (this.state === 'Sitting') {
+      this.collider.setEnabled(true);
     }
 
     this.health = Math.max(0, this.health - amount);
@@ -270,6 +282,9 @@ export class NPCEntity {
   public triggerFlee(threatX: number, threatZ: number, line?: string): void {
     if (!this.isAlive() || this.state === 'RidingVehicle') return;
     if (this.spec.role === 'police' || this.isCompanion) return;
+    if (this.state === 'Sitting') {
+      this.collider.setEnabled(true);
+    }
     this.fleeFromX = threatX;
     this.fleeFromZ = threatZ;
     this.state = 'Fleeing';
@@ -542,6 +557,48 @@ export class NPCEntity {
     if (this.state === 'RidingVehicle') {
       m.setExpression('neutral');
       this.applySeatedPose();
+      return;
+    }
+
+    if (this.state === 'Sitting') {
+      m.setExpression('happy');
+      m.hips.position.y = 0.56;
+      m.torsoPivot.rotation.set(-0.04, Math.sin(performance.now() * 0.001 + this.idleSeed) * 0.04, 0);
+      m.headPivot.rotation.set(0.02, Math.sin(performance.now() * 0.0014 + this.idleSeed) * 0.16, 0);
+      m.leftLegPivot.rotation.set(1.38, 0, 0);
+      m.rightLegPivot.rotation.set(1.38, 0, 0);
+      m.leftShinPivot.rotation.set(-1.35, 0, 0);
+      m.rightShinPivot.rotation.set(-1.35, 0, 0);
+      m.leftArmPivot.rotation.set(0.32, 0, -0.09);
+      m.rightArmPivot.rotation.set(0.32, 0, 0.09);
+      m.leftForearmPivot.rotation.set(0.72, 0, 0);
+      m.rightForearmPivot.rotation.set(0.72, 0, 0);
+      return;
+    }
+
+    if (this.state === 'Dancing') {
+      const tDance = performance.now() * 0.0052 + this.idleSeed;
+      const beat = Math.sin(tDance);
+      m.setExpression('happy');
+      m.hips.position.y = 0.88 + Math.abs(beat) * 0.04;
+      m.hips.rotation.y = beat * 0.14;
+      m.torsoPivot.rotation.set(-0.03, -beat * 0.16, Math.cos(tDance * 0.5) * 0.05);
+      m.headPivot.rotation.set(beat * 0.07, Math.sin(tDance * 0.45) * 0.2, 0);
+      m.leftArmPivot.rotation.set(0.42 + beat * 0.38, 0, -0.25);
+      m.rightArmPivot.rotation.set(0.42 - beat * 0.38, 0, 0.25);
+      m.leftForearmPivot.rotation.set(0.95, 0, 0.18);
+      m.rightForearmPivot.rotation.set(0.95, 0, -0.18);
+      return;
+    }
+
+    if (this.state === 'WorkingOut') {
+      const curl = 0.5 + 0.5 * Math.sin(performance.now() * 0.0034 + this.idleSeed);
+      m.setExpression('angry');
+      m.hips.position.y = 0.88 - curl * 0.025;
+      m.leftArmPivot.rotation.set(0.22 + curl * 0.3, 0, -0.18);
+      m.rightArmPivot.rotation.set(0.22 + curl * 0.3, 0, 0.18);
+      m.leftForearmPivot.rotation.set(0.35 + curl * 1.35, 0, 0);
+      m.rightForearmPivot.rotation.set(0.35 + curl * 1.35, 0, 0);
       return;
     }
 

@@ -80,6 +80,7 @@ export class VehicleManager {
   private meshBuilder = new VehicleMeshBuilder();
   private vehicles: Vehicle[] = [];
   private vehicleByCollider = new Map<number, Vehicle>();
+  private exteriorHidden = false;
 
   public activeVehicle: Vehicle | null = null;
 
@@ -256,7 +257,17 @@ export class VehicleManager {
     return this.meshBuilder.getHeadlightMaterial();
   }
 
+  public setExteriorHidden(hidden: boolean): void {
+    this.exteriorHidden = hidden;
+    if (hidden) {
+      for (const v of this.vehicles) {
+        v.mesh.root.visible = false;
+      }
+    }
+  }
+
   public updateVisibility(px: number, pz: number): void {
+    if (this.exteriorHidden) return;
     for (const v of this.vehicles) {
       if (v === this.activeVehicle) {
         v.mesh.root.visible = true;

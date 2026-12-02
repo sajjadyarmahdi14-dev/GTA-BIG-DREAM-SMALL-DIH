@@ -1,4 +1,5 @@
 import type { WorldBlueprint } from '../core/Types.ts';
+import { ENTERABLE_BUILDINGS } from '../interiors/InteriorCatalog.ts';
 import type { MissionRadarMarker } from '../missions/MissionTypes.ts';
 import type { NPCMiniMapMarker } from '../npcs/NPCManager.ts';
 
@@ -139,12 +140,54 @@ export class MiniMap {
     npcs: readonly NPCMiniMapMarker[] = [],
     missionMarker: MissionRadarMarker | null = null,
     isDriving = false,
+    interiorInfo: { title: string; roomW: number; roomD: number; localX: number; localZ: number; exitZ: number } | null = null,
   ): void {
     const { ctx, canvas } = this;
     const w = canvas.width;
     const h = canvas.height;
     const cx = w / 2;
     const cy = h / 2;
+
+    if (interiorInfo) {
+      ctx.fillStyle = '#181c26';
+      ctx.fillRect(0, 0, w, h);
+      const scaleIn = Math.min((w - 36) / interiorInfo.roomW, (h - 44) / interiorInfo.roomD);
+      const rw = interiorInfo.roomW * scaleIn;
+      const rd = interiorInfo.roomD * scaleIn;
+      ctx.fillStyle = '#262d3d';
+      ctx.strokeStyle = '#f2a93b';
+      ctx.lineWidth = 2;
+      ctx.fillRect(cx - rw / 2, cy - rd / 2, rw, rd);
+      ctx.strokeRect(cx - rw / 2, cy - rd / 2, rw, rd);
+
+      // Exit door marker
+      const ex = cx;
+      const ey = cy + interiorInfo.exitZ * scaleIn;
+      ctx.fillStyle = '#38e38c';
+      ctx.fillRect(ex - 10, ey - 3, 20, 6);
+
+      ctx.fillStyle = '#e7edf8';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(interiorInfo.title.toUpperCase().slice(0, 22), cx, 13);
+
+      const px = cx + interiorInfo.localX * scaleIn;
+      const pz = cy + interiorInfo.localZ * scaleIn;
+      ctx.save();
+      ctx.translate(px, pz);
+      ctx.rotate(-playerYaw);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(5, 5);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(-5, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
     const radarRadius = isDriving ? RADAR_RADIUS_VEHICLE : RADAR_RADIUS_FOOT;
     const scale = (w / 2) / radarRadius;
 
@@ -159,6 +202,22 @@ export class MiniMap {
     const srcX = Math.max(0, Math.min(maxSrc, worldCenterPx + playerX * STATIC_CACHE_PX_PER_METER - srcHalf));
     const srcY = Math.max(0, Math.min(maxSrc, worldCenterPx + playerZ * STATIC_CACHE_PX_PER_METER - srcHalf));
     ctx.drawImage(this.staticCanvas, srcX, srcY, srcSize, srcSize, 0, 0, w, h);
+
+    // Enterable business door indicators
+    for (const bldg of ENTERABLE_BUILDINGS) {
+      const bx = cx + (bldg.doorX - playerX) * scale;
+      const by = cy + (bldg.doorZ - playerZ) * scale;
+      if (Math.hypot(bx - cx, by - cy) > w / 2 - 6) continue;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(Math.PI * 0.25);
+      ctx.fillStyle = `#${bldg.signColor.toString(16).padStart(6, '0')}`;
+      ctx.strokeStyle = '#11141c';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-4.5, -4.5, 9, 9);
+      ctx.strokeRect(-4.5, -4.5, 9, 9);
+      ctx.restore();
+    }
 
     // Draw nearby vehicles on radar
     for (const v of vehicles) {

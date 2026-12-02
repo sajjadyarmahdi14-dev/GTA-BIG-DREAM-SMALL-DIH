@@ -7,6 +7,7 @@ export class PauseMenu {
   private sensVal: HTMLElement;
   private volumeInput: HTMLInputElement;
   private volumeVal: HTMLElement;
+  private mutedInput: HTMLInputElement;
   private invertYInput: HTMLInputElement;
   private qualitySelect: HTMLSelectElement;
   private touchSelect: HTMLSelectElement;
@@ -39,6 +40,7 @@ export class PauseMenu {
     this.sensVal = this.requireEl('val-sensitivity');
     this.volumeInput = this.requireEl('setting-volume') as HTMLInputElement;
     this.volumeVal = this.requireEl('val-volume');
+    this.mutedInput = this.requireEl('setting-muted') as HTMLInputElement;
     this.invertYInput = this.requireEl('setting-invert-y') as HTMLInputElement;
     this.qualitySelect = this.requireEl('setting-quality') as HTMLSelectElement;
     this.touchSelect = this.requireEl('setting-touch') as HTMLSelectElement;
@@ -62,6 +64,11 @@ export class PauseMenu {
       const pct = parseInt(this.volumeInput.value, 10);
       this.volumeVal.textContent = `${pct}%`;
       this.settings.update({ masterVolume: pct / 100 });
+    });
+
+    this.mutedInput.addEventListener('change', () => {
+      callbacks.onInteractionSound?.();
+      this.settings.update({ muted: this.mutedInput.checked });
     });
 
     this.invertYInput.addEventListener('change', () => {
@@ -127,6 +134,7 @@ export class PauseMenu {
     this.volumeInput.value = String(pct);
     this.volumeVal.textContent = `${pct}%`;
 
+    this.mutedInput.checked = s.muted;
     this.invertYInput.checked = s.invertY;
     this.qualitySelect.value = s.quality;
     this.touchSelect.value = s.touchControls;

@@ -3,6 +3,8 @@ import { CharacterLibrary, type RigBuildResult } from '../characters/CharacterGe
 import type { MovementState } from '../core/Types.ts';
 import { PLAYER_VISUAL_SPEC } from '../npcs/NPCVisualProfiles.ts';
 
+export type PlayerActivityAnim = 'none' | 'sit' | 'dance' | 'weights' | 'bag' | 'pullup';
+
 export class PlayerCharacter {
   public readonly root: THREE.Group;
 
@@ -11,6 +13,8 @@ export class PlayerCharacter {
   private walkPhase = 0;
   private landSquash = 0;
   private punchTimer = 0;
+  private activityAnim: PlayerActivityAnim = 'none';
+  private activityTimer = 0;
 
   constructor() {
     this.rig = this.lib.buildHumanoidRig(PLAYER_VISUAL_SPEC);
@@ -23,6 +27,15 @@ export class PlayerCharacter {
 
   public triggerPunch(): void {
     this.punchTimer = 0.28;
+  }
+
+  public setActivityAnimation(kind: PlayerActivityAnim, durationSec = 0): void {
+    this.activityAnim = kind;
+    this.activityTimer = durationSec;
+  }
+
+  public getActivityAnimation(): PlayerActivityAnim {
+    return this.activityAnim;
   }
 
   /**
@@ -40,6 +53,72 @@ export class PlayerCharacter {
 
     this.landSquash = Math.max(0, this.landSquash - dt * 1.4);
     this.punchTimer = Math.max(0, this.punchTimer - dt);
+    if (this.activityTimer > 0) {
+      this.activityTimer = Math.max(0, this.activityTimer - dt);
+      if (this.activityTimer === 0 && this.activityAnim !== 'sit' && this.activityAnim !== 'dance') {
+        this.activityAnim = 'none';
+      }
+    }
+
+    if (this.activityAnim !== 'none' && this.punchTimer <= 0 && horizontalSpeed < 0.35 && state !== 'AIR') {
+      const t = performance.now() * 0.004;
+      if (this.activityAnim === 'sit') {
+        r.setExpression('happy');
+        r.hips.position.y = 0.56;
+        r.hips.rotation.set(0, 0, 0);
+        r.torsoPivot.rotation.set(-0.04, 0, 0);
+        r.headPivot.rotation.set(0.02, Math.sin(t * 0.35) * 0.14, 0);
+        r.leftLegPivot.rotation.set(1.38, 0, 0);
+        r.rightLegPivot.rotation.set(1.38, 0, 0);
+        r.leftShinPivot.rotation.set(-1.35, 0, 0);
+        r.rightShinPivot.rotation.set(-1.35, 0, 0);
+        r.leftArmPivot.rotation.set(0.32, 0, -0.1);
+        r.rightArmPivot.rotation.set(0.32, 0, 0.1);
+        r.leftForearmPivot.rotation.set(0.7, 0, 0);
+        r.rightForearmPivot.rotation.set(0.7, 0, 0);
+        return false;
+      }
+      if (this.activityAnim === 'dance') {
+        const beat = Math.sin(t * 1.9);
+        r.setExpression('happy');
+        r.hips.position.y = 0.88 + Math.abs(beat) * 0.04;
+        r.hips.rotation.set(0, beat * 0.14, Math.cos(t * 0.95) * 0.04);
+        r.torsoPivot.rotation.set(-0.04, -beat * 0.16, Math.cos(t * 1.9) * 0.06);
+        r.headPivot.rotation.set(beat * 0.08, Math.sin(t * 0.9) * 0.18, 0);
+        r.leftLegPivot.rotation.set(Math.max(0, beat) * 0.16, 0, 0);
+        r.rightLegPivot.rotation.set(Math.max(0, -beat) * 0.16, 0, 0);
+        r.leftShinPivot.rotation.set(-0.14, 0, 0);
+        r.rightShinPivot.rotation.set(-0.14, 0, 0);
+        r.leftArmPivot.rotation.set(0.45 + beat * 0.45, 0, -0.35);
+        r.rightArmPivot.rotation.set(0.45 - beat * 0.45, 0, 0.35);
+        r.leftForearmPivot.rotation.set(1.05, 0, 0.25);
+        r.rightForearmPivot.rotation.set(1.05, 0, -0.25);
+        return false;
+      }
+      if (this.activityAnim === 'weights' || this.activityAnim === 'pullup') {
+        const curl = 0.5 + 0.5 * Math.sin(t * 2.2);
+        r.setExpression('angry');
+        r.hips.position.y = 0.88 - curl * 0.03;
+        r.torsoPivot.rotation.set(0.06, 0, 0);
+        r.headPivot.rotation.set(-0.06, 0, 0);
+        r.leftArmPivot.rotation.set(0.2 + curl * 0.35, 0, -0.22);
+        r.rightArmPivot.rotation.set(0.2 + curl * 0.35, 0, 0.22);
+        r.leftForearmPivot.rotation.set(0.3 + curl * 1.45, 0, 0);
+        r.rightForearmPivot.rotation.set(0.3 + curl * 1.45, 0, 0);
+        return false;
+      }
+      if (this.activityAnim === 'bag') {
+        const alt = Math.sin(t * 3.4);
+        r.setExpression('angry');
+        r.hips.position.y = 0.88;
+        r.torsoPivot.rotation.set(-0.12, alt * 0.42, 0);
+        r.leftArmPivot.rotation.set(0.95 + alt * 0.72, 0, -0.14);
+        r.rightArmPivot.rotation.set(0.95 - alt * 0.72, 0, 0.14);
+        r.leftForearmPivot.rotation.set(0.6 - alt * 0.4, 0, 0);
+        r.rightForearmPivot.rotation.set(0.6 + alt * 0.4, 0, 0);
+        return false;
+      }
+    }
 
     if (this.punchTimer > 0) {
       r.setExpression('angry');

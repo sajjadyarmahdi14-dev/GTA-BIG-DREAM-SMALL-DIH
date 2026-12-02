@@ -6,7 +6,7 @@ export type TimeOfDayMode = 'auto' | 'day' | 'evening' | 'night';
 
 export type TimePhase = 'DAY' | 'EVENING' | 'NIGHT';
 
-export type SurfaceType = 'ASPHALT' | 'SIDEWALK' | 'GRASS' | 'PLAZA' | 'PROP';
+export type SurfaceType = 'ASPHALT' | 'SIDEWALK' | 'GRASS' | 'PLAZA' | 'PROP' | 'INDOOR';
 
 export type MovementState = 'IDLE' | 'WALK' | 'SPRINT' | 'AIR';
 
@@ -22,6 +22,7 @@ export type DistrictKind =
 export interface GameSettings {
   mouseSensitivity: number;
   masterVolume: number;
+  muted: boolean;
   invertY: boolean;
   quality: QualityTier;
   touchControls: TouchControlsMode;
@@ -94,12 +95,30 @@ export interface RegionalNpcAnchor {
   behavior: 'walk' | 'stand_chat' | 'bench_linger' | 'club_queue' | 'worker_idle' | 'park_stroll';
 }
 
+export interface WorldBenchAnchor {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface WorldVendingAnchor {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
 export interface WorldBlueprint {
   worldHalfExtent: number;
   miniMapRects: MiniMapRect[];
   miniMapLandmarks: MiniMapLandmark[];
   districts: DistrictZone[];
   npcAnchors: RegionalNpcAnchor[];
+  benchAnchors: WorldBenchAnchor[];
+  vendingAnchors: WorldVendingAnchor[];
   spawnPoint: { x: number; y: number; z: number; yaw: number };
 }
 

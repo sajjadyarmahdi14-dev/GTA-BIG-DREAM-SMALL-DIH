@@ -4,6 +4,8 @@ import type { SurfaceType, WorldBlueprint } from '../core/Types.ts';
 import { batchGroupMeshes } from './GeometryBatcher.ts';
 import type { WorldTextures } from './TextureFactory.ts';
 import type { NightEmissiveTargets } from './TimeOfDaySystem.ts';
+import { ENTERABLE_BUILDINGS } from '../interiors/InteriorCatalog.ts';
+import type { BuildingEntranceDef } from '../interiors/InteriorTypes.ts';
 import {
   buildExpandedDistrictBlock,
   buildOuterSuburbRimLots,
@@ -560,6 +562,29 @@ export class CityBuilder {
       { name: 'GAS STATION', x: 128, z: 140, kind: 'commercial' },
       { name: 'TRUCK DEPOT', x: -128, z: 128, kind: 'industrial' },
     );
+
+    // Phase 7: Illuminated storefronts & doorways for the 5 enterable buildings
+    for (const bldg of ENTERABLE_BUILDINGS) {
+      this.placeInteractiveStorefront(bldg);
+      if (bldg.id !== 'club_mirage') {
+        this.blueprint.miniMapLandmarks.push({
+          name: bldg.shortLabel,
+          x: bldg.doorX,
+          z: bldg.doorZ,
+          kind: bldg.district,
+        });
+      }
+    }
+
+    // Phase 7: Interactive sidewalk vending machines in high-traffic areas
+    this.placeVendingMachine('vending-sunview', 6.8, 17.2, 0, SIDEWALK_TOP_Y, 0x2692d9);
+    this.placeVendingMachine('vending-downtown', -15, -51, Math.PI, SIDEWALK_TOP_Y, 0xd94436);
+    this.placeVendingMachine('vending-harborview', 139, -118, -Math.PI / 2, SIDEWALK_TOP_Y, 0x2bb884);
+    this.placeVendingMachine('vending-nightlife', 211, 134, -Math.PI / 2, SIDEWALK_TOP_Y, 0xd43898);
+  }
+
+  public getRootGroup(): THREE.Group {
+    return this.rootGroup;
   }
 
   private buildSunviewParkBlock(): void {
@@ -1061,6 +1086,13 @@ export class CityBuilder {
     }
 
     this.rootGroup.add(benchGroup);
+    this.blueprint.benchAnchors.push({
+      id: `bench-${x}-${z}`,
+      x,
+      y: groundY,
+      z,
+      yaw,
+    });
     if (withCollider && Math.hypot(x, z) < 110) {
       const isRotated = Math.abs(Math.sin(yaw)) > 0.7;
       this.physics.addStaticBox({
@@ -1125,6 +1157,151 @@ export class CityBuilder {
       halfHeight: 3.1,
       surface: 'PROP',
     });
+  }
+
+  private placeInteractiveStorefront(b: BuildingEntranceDef): void {
+    const group = new THREE.Group();
+    group.position.set(b.doorX, b.doorY, b.doorZ);
+
+    const frameMat = this.getTintMat(b.frameColor, 0.55, 0.25);
+    const doorGlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e2c3a,
+        emissive: b.signColor,
+        emissiveIntensity: 0.42,
+        roughness: 0.2,
+        metalness: 0.35,
+      }),
+    );
+
+    // Door frame pillars & header
+    for (const sx of [-1.25, 1.25]) {
+      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 2.8, 0.32)), frameMat);
+      post.position.set(sx, 1.4, 0.08);
+      group.add(post);
+    }
+    const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.74, 0.32, 0.4)), frameMat);
+    lintel.position.set(0, 2.86, 0.08);
+    group.add(lintel);
+
+    // Double glass entry doors + brass push bars
+    const doorPane = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.26, 2.68, 0.14)), doorGlassMat);
+    doorPane.position.set(0, 1.34, 0.04);
+    group.add(doorPane);
+
+    const mullion = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 2.68, 0.2)), this.darkMetalMat);
+    mullion.position.set(0, 1.34, 0.08);
+    group.add(mullion);
+
+    for (const hx of [-0.22, 0.22]) {
+      const handle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.52, 0.08)), this.lampGlowMat);
+      handle.position.set(hx, 1.2, 0.16);
+      group.add(handle);
+    }
+
+    // Exterior signboard with legible procedural canvas signage
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const accentHex = `#${new THREE.Color(b.signColor).getHexString()}`;
+      ctx.fillStyle = '#12151f';
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, 496, 112);
+      ctx.fillStyle = accentHex;
+      ctx.font = 'bold 34px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.title.toUpperCase(), 256, 52);
+      ctx.fillStyle = '#eef2fa';
+      ctx.font = '600 20px system-ui, sans-serif';
+      ctx.fillText(b.kind === 'store' ? 'OPEN 24/7 • ENTER' : 'OPEN • PRESS E TO ENTER', 256, 92);
+    }
+    const signTex = new THREE.CanvasTexture(canvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    signTex.needsUpdate = true;
+    const signMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: 0xffffff,
+        emissiveMap: signTex,
+        emissiveIntensity: 0.72,
+        roughness: 0.3,
+      }),
+    );
+    // Projecting entrance marquee canopy so building awnings never occlude the venue title
+    const marqueeBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.0, 1.06, 2.02)), frameMat);
+    marqueeBox.position.set(0, 3.56, 1.04);
+    group.add(marqueeBox);
+
+    const signPanel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.84, 0.96, 0.14)), signMat);
+    signPanel.position.set(0, 3.56, 2.06);
+    group.add(signPanel);
+
+    // Inviting lit sidewalk doormat marker right in front of the door (non-colliding)
+    const glowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: b.signColor,
+        emissive: b.signColor,
+        emissiveIntensity: 0.68,
+        roughness: 0.35,
+      }),
+    );
+    const matBorder = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.5, 0.03, 1.5)), glowMat);
+    matBorder.position.set(0, 0.015, 0.95);
+    group.add(matBorder);
+
+    const innerMat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.15, 0.04, 1.2)), this.darkMetalMat);
+    innerMat.position.set(0, 0.018, 0.95);
+    group.add(innerMat);
+
+    this.rootGroup.add(group);
+  }
+
+  private placeVendingMachine(
+    id: string,
+    x: number,
+    z: number,
+    yaw: number,
+    groundY: number,
+    color: number,
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(x, groundY, z);
+    group.rotation.y = yaw;
+
+    const bodyMat = this.getTintMat(color, 0.45, 0.25);
+    const cabinet = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 2.05, 0.85)), bodyMat);
+    cabinet.position.set(0, 1.025, 0);
+    cabinet.castShadow = true;
+    group.add(cabinet);
+
+    const glassFront = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.84, 1.15, 0.08)),
+      this.neonCyanMat,
+    );
+    glassFront.position.set(-0.08, 1.25, -0.42);
+    group.add(glassFront);
+
+    const slot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.7, 0.24, 0.1)), this.darkMetalMat);
+    slot.position.set(-0.08, 0.42, -0.43);
+    group.add(slot);
+
+    this.rootGroup.add(group);
+    this.physics.addStaticBox({
+      id,
+      centerX: x,
+      centerY: groundY + 1.02,
+      centerZ: z,
+      halfX: 0.62,
+      halfY: 1.02,
+      halfZ: 0.48,
+      surface: 'PROP',
+    });
+    this.blueprint.vendingAnchors.push({ id, x, y: groundY, z, yaw });
   }
 
   public dispose(): void {

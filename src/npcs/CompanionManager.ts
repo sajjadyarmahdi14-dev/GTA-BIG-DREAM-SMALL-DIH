@@ -84,6 +84,32 @@ export class CompanionManager {
     }
   }
 
+  public suspendForInterior(): void {
+    const c = this.getActiveCompanion();
+    if (!c) return;
+    if (c.state === 'Following') {
+      c.state = 'Waiting';
+      c.vx = 0;
+      c.vz = 0;
+    }
+    c.collider.setEnabled(false);
+    c.mesh.root.visible = false;
+  }
+
+  public restoreFromInterior(exitX: number, exitY: number, exitZ: number): void {
+    const c = this.getActiveCompanion();
+    if (!c) return;
+    c.collider.setEnabled(true);
+    if (c.state === 'Waiting' || c.state === 'Following') {
+      const spotX = exitX + 1.5;
+      const spotZ = exitZ + 0.4;
+      c.setPosition(spotX, exitY + NPC_BOTTOM_OFFSET, spotZ);
+      c.state = 'Following';
+      c.mesh.root.visible = true;
+      c.setBark('Right outside waiting for you!', 2.4);
+    }
+  }
+
   public dismiss(activeVehicle: Vehicle | null, physics?: PhysicsWorld): void {
     const c = this.companions.shift();
     if (!c) return;

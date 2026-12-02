@@ -111,6 +111,8 @@ export function createInitialBlueprint(): WorldBlueprint {
     miniMapLandmarks: [],
     districts: DISTRICTS,
     npcAnchors: [],
+    benchAnchors: [],
+    vendingAnchors: [],
     spawnPoint: { x: 0, y: SIDEWALK_TOP_Y + 0.05, z: 19, yaw: 0 },
   };
 }

@@ -24,6 +24,7 @@ export class InputManager {
   private talkQueued = false;
   private attackQueued = false;
   private companionToggleQueued = false;
+  private inventoryToggleQueued = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private zoomDelta = 0;
@@ -147,6 +148,10 @@ export class InputManager {
     if (!this.paused && !this.dialogueOpen) this.companionToggleQueued = true;
   }
 
+  public queueInventoryToggle(): void {
+    if (!this.paused) this.inventoryToggleQueued = true;
+  }
+
   public triggerPause(): void {
     this.onPauseToggle?.();
   }
@@ -206,6 +211,11 @@ export class InputManager {
     if (e.code === 'KeyG' && !e.repeat) {
       e.preventDefault();
       this.companionToggleQueued = true;
+    }
+
+    if (e.code === 'KeyI' && !e.repeat) {
+      e.preventDefault();
+      this.inventoryToggleQueued = true;
     }
 
     if (
@@ -290,6 +300,7 @@ export class InputManager {
     this.talkQueued = false;
     this.attackQueued = false;
     this.companionToggleQueued = false;
+    this.inventoryToggleQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.zoomDelta = 0;
@@ -364,6 +375,12 @@ export class InputManager {
   public consumeCompanionToggle(): boolean {
     const had = this.companionToggleQueued;
     this.companionToggleQueued = false;
+    return had;
+  }
+
+  public consumeInventoryToggle(): boolean {
+    const had = this.inventoryToggleQueued;
+    this.inventoryToggleQueued = false;
     return had;
   }
 

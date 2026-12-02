@@ -94,6 +94,17 @@ export class PhysicsWorld {
     this.world.removeRigidBody(body);
   }
 
+  public removeStaticCollider(collider: RAPIER.Collider): void {
+    this.npcColliderHandles.delete(collider.handle);
+    this.surfaceByCollider.delete(collider.handle);
+    const parent = collider.parent();
+    if (parent) {
+      this.world.removeRigidBody(parent);
+    } else {
+      this.world.removeCollider(collider, true);
+    }
+  }
+
   public isNpcCollider(handle: number): boolean {
     return this.npcColliderHandles.has(handle);
   }

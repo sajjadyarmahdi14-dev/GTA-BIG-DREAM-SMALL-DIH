@@ -1722,3 +1722,212 @@ body.touch-layout.touch-landscape .mission-intro-desc {
   border-color: #f2a93b;
 }
 
+/* Phase 7: HUD Quick Buttons, Activity Prompt, Transition Curtain, Shop/Rest/Pack Modal */
+.hud-quick-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  pointer-events: auto;
+}
+
+.hud-quick-btn {
+  padding: 4px 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f4f1ea;
+  background: rgba(18, 22, 32, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.hud-quick-btn.is-muted {
+  color: #ff8e88;
+  border-color: rgba(255, 110, 102, 0.5);
+}
+
+.activity-prompt {
+  border-color: rgba(56, 227, 140, 0.65);
+  background: rgba(12, 26, 22, 0.9);
+  color: #dcfff0;
+}
+
+.transition-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: #090b10;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 190ms ease;
+}
+
+.transition-curtain.is-active {
+  opacity: 0.94;
+}
+
+.activity-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 16, 0.72);
+  padding: 16px;
+  pointer-events: auto;
+}
+
+.activity-modal-card {
+  width: min(620px, 100%);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(15, 19, 28, 0.96);
+  border: 1px solid rgba(242, 169, 59, 0.52);
+  border-radius: 10px;
+  padding: 16px 18px;
+  color: #f4f1ea;
+  font-family: system-ui, -apple-system, sans-serif;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.activity-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding-bottom: 10px;
+}
+
+.activity-modal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #f7c252;
+}
+
+.activity-modal-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: #c7cedb;
+}
+
+.activity-modal-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.activity-modal-balance {
+  font-size: 13px;
+  font-weight: 800;
+  color: #6ee7a8;
+  white-space: nowrap;
+}
+
+.activity-close-btn {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.activity-modal-status {
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 5px;
+  background: rgba(45, 148, 96, 0.25);
+  border: 1px solid rgba(72, 224, 146, 0.55);
+  color: #caffdf;
+}
+
+.activity-modal-status.is-error {
+  background: rgba(168, 44, 44, 0.25);
+  border-color: rgba(255, 98, 90, 0.6);
+  color: #ffd3cf;
+}
+
+.activity-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+}
+
+.activity-row-info {
+  flex: 1;
+}
+
+.activity-row-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.activity-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(242, 169, 59, 0.18);
+  color: #f7c252;
+  letter-spacing: 0.05em;
+}
+
+.activity-row-desc {
+  font-size: 12px;
+  color: #c3cbd8;
+  margin-top: 2px;
+}
+
+.activity-row-effect {
+  font-size: 11px;
+  font-weight: 700;
+  color: #79e5b2;
+  margin-top: 3px;
+}
+
+.activity-buy-btn {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  border-radius: 6px;
+  border: none;
+  background: #f2a93b;
+  color: #16110a;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.activity-buy-btn:disabled {
+  background: #353b48;
+  color: #9ba3b4;
+  cursor: not-allowed;
+}
+
+

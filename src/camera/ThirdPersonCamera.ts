@@ -20,6 +20,8 @@ export interface CameraTargetParams {
   vehicleTopSpeed?: number;
   baseDistance?: number;
   boosting?: boolean;
+  interiorMode?: boolean;
+  minFloorY?: number;
 }
 
 export class ThirdPersonCamera {
@@ -126,6 +128,9 @@ export class ThirdPersonCamera {
         12.5,
       );
       targetFov = 61 + speedNorm * 7.5 + (params.boosting ? 4.0 : 0);
+    } else if (params.interiorMode) {
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.18, 0.58);
+      desiredDist = THREE.MathUtils.clamp(2.9 + this.zoomOffset * 0.3, 1.85, 4.1);
     } else {
       desiredDist = THREE.MathUtils.clamp(desiredDist, 2.4, 8.2);
     }
@@ -186,9 +191,10 @@ export class ThirdPersonCamera {
       }
     }
 
+    const floorClamp = params.minFloorY ?? 0.45;
     this.camera.position.set(
       this.smoothTarget.x + this.rayDir.x * this.currentDistance + shakeX,
-      Math.max(0.45, this.smoothTarget.y + this.rayDir.y * this.currentDistance + shakeY),
+      Math.max(floorClamp, this.smoothTarget.y + this.rayDir.y * this.currentDistance + shakeY),
       this.smoothTarget.z + this.rayDir.z * this.currentDistance,
     );
     this.camera.lookAt(this.smoothTarget);

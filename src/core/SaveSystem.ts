@@ -1,3 +1,5 @@
+import type { ActivityProgress, InventoryItemId } from '../interiors/InteriorTypes.ts';
+
 export const SAVE_VERSION = 1;
 const SAVE_STORAGE_KEY = 'gta_bdsd_save_v1';
 
@@ -14,6 +16,10 @@ export interface SaveDataV1 {
     missionsCompleted: number;
     totalEarned: number;
   };
+  inventory: Record<InventoryItemId, number>;
+  ownedCollectibles: string[];
+  apartmentUnlocked: boolean;
+  activityProgress: ActivityProgress;
 }
 
 const VALID_MISSION_IDS = new Set([
@@ -21,6 +27,36 @@ const VALID_MISSION_IDS = new Set([
   'm2_loose_ends',
   'm3_wrong_place',
 ]);
+
+const VALID_INVENTORY_ITEMS: InventoryItemId[] = [
+  'jelly_fizz',
+  'crunch_chips',
+  'first_aid_patch',
+  'gold_air_freshener',
+];
+
+const VALID_COLLECTIBLES = new Set(['gold_air_freshener']);
+
+export function createDefaultInventory(): Record<InventoryItemId, number> {
+  return {
+    jelly_fizz: 0,
+    crunch_chips: 0,
+    first_aid_patch: 0,
+    gold_air_freshener: 0,
+  };
+}
+
+export function createDefaultActivityProgress(): ActivityProgress {
+  return {
+    fitnessLevel: 1,
+    workoutReps: 0,
+    clubVisits: 0,
+    mealsEaten: 0,
+    itemsPurchased: 0,
+    restsTaken: 0,
+    benchesUsed: 0,
+  };
+}
 
 export function createDefaultSaveData(): SaveDataV1 {
   return {
@@ -36,6 +72,10 @@ export function createDefaultSaveData(): SaveDataV1 {
       missionsCompleted: 0,
       totalEarned: 0,
     },
+    inventory: createDefaultInventory(),
+    ownedCollectibles: [],
+    apartmentUnlocked: true,
+    activityProgress: createDefaultActivityProgress(),
   };
 }
 
@@ -135,6 +175,34 @@ export class SaveSystem {
             : cash,
       };
 
+      const inventory = createDefaultInventory();
+      if (parsed.inventory && typeof parsed.inventory === 'object') {
+        const rawInv = parsed.inventory as Record<string, unknown>;
+        for (const itemId of VALID_INVENTORY_ITEMS) {
+          const val = rawInv[itemId];
+          if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+            inventory[itemId] = Math.min(99, Math.floor(val));
+          }
+        }
+      }
+
+      const ownedCollectibles = validateStringArray(parsed.ownedCollectibles, VALID_COLLECTIBLES);
+      const apartmentUnlocked =
+        typeof parsed.apartmentUnlocked === 'boolean' ? parsed.apartmentUnlocked : true;
+
+      const apRaw = (parsed.activityProgress ?? {}) as Partial<ActivityProgress>;
+      const numField = (v: unknown, def: number, min: number, max: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.floor(v))) : def;
+      const activityProgress: ActivityProgress = {
+        fitnessLevel: numField(apRaw.fitnessLevel, 1, 1, 20),
+        workoutReps: numField(apRaw.workoutReps, 0, 0, 9999),
+        clubVisits: numField(apRaw.clubVisits, 0, 0, 9999),
+        mealsEaten: numField(apRaw.mealsEaten, 0, 0, 9999),
+        itemsPurchased: numField(apRaw.itemsPurchased, 0, 0, 9999),
+        restsTaken: numField(apRaw.restsTaken, 0, 0, 9999),
+        benchesUsed: numField(apRaw.benchesUsed, 0, 0, 9999),
+      };
+
       const loaded: SaveDataV1 = {
         version: SAVE_VERSION,
         cash,
@@ -145,6 +213,10 @@ export class SaveSystem {
         storyFlags,
         activeMissionAtExit,
         stats,
+        inventory,
+        ownedCollectibles,
+        apartmentUnlocked,
+        activityProgress,
       };
 
       // Clear stale transient marker if the previous session exited mid-mission
@@ -175,6 +247,39 @@ export class SaveSystem {
     if (this.data.cash === next) return;
     this.data.cash = next;
     this.save();
+  }
+
+  public addInventoryItem(itemId: InventoryItemId, maxStack = 9): boolean {
+    const cur = this.data.inventory[itemId] ?? 0;
+    if (cur >= maxStack) return false;
+    this.data.inventory[itemId] = cur + 1;
+    this.save();
+    return true;
+  }
+
+  public consumeInventoryItem(itemId: InventoryItemId): boolean {
+    const cur = this.data.inventory[itemId] ?? 0;
+    if (cur <= 0) return false;
+    this.data.inventory[itemId] = cur - 1;
+    this.save();
+    return true;
+  }
+
+  public addCollectible(itemId: string): boolean {
+    if (this.data.ownedCollectibles.includes(itemId)) return false;
+    this.data.ownedCollectibles.push(itemId);
+    this.save();
+    return true;
+  }
+
+  public recordWorkoutRep(): number {
+    this.data.activityProgress.workoutReps += 1;
+    this.data.activityProgress.fitnessLevel = Math.min(
+      20,
+      1 + Math.floor(this.data.activityProgress.workoutReps / 3),
+    );
+    this.save();
+    return this.data.activityProgress.fitnessLevel;
   }
 
   public setActiveMissionMarker(missionId: string | null): void {

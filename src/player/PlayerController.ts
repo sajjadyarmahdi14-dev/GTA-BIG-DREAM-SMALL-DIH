@@ -5,7 +5,7 @@ import type { InputManager } from '../core/InputManager.ts';
 import type { MovementState, PlayerTelemetry, SurfaceType } from '../core/Types.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import { getDistrictAt } from '../world/WorldMapData.ts';
-import { PlayerCharacter } from './PlayerCharacter.ts';
+import { PlayerCharacter, type PlayerActivityAnim } from './PlayerCharacter.ts';
 
 const CAPSULE_RADIUS = 0.34;
 const CAPSULE_HALF_HEIGHT = 0.56;
@@ -46,6 +46,7 @@ export class PlayerController {
   private health = 100;
   private money = 0;
   private inVehicle = false;
+  private seatedReturnPos: { x: number; y: number; z: number; yaw: number } | null = null;
   private punchCooldown = 0;
   private healthRegenDelay = 0;
   private currentSurface: SurfaceType = 'PLAZA';
@@ -177,6 +178,70 @@ export class PlayerController {
     this.money = Math.max(0, Math.round(amount));
   }
 
+  public heal(healthDelta: number, staminaDelta = 0): void {
+    if (healthDelta > 0) {
+      this.health = Math.min(100, this.health + healthDelta);
+    }
+    if (staminaDelta > 0) {
+      this.stamina = Math.min(100, this.stamina + staminaDelta);
+      if (this.stamina >= 22) {
+        this.sprintExhausted = false;
+      }
+    }
+  }
+
+  public restoreFull(): void {
+    this.health = 100;
+    this.stamina = 100;
+    this.sprintExhausted = false;
+    this.healthRegenDelay = 0;
+  }
+
+  public sitAt(seatX: number, floorY: number, seatZ: number, seatYaw: number): void {
+    if (!this.seatedReturnPos) {
+      this.seatedReturnPos = {
+        x: this.pos.x,
+        y: this.pos.y - CAPSULE_BOTTOM_OFFSET,
+        z: this.pos.z,
+        yaw: this.facingYaw,
+      };
+    }
+    this.vel.set(0, 0, 0);
+    this.grounded = true;
+    this.collider.setEnabled(false);
+    this.facingYaw = seatYaw;
+    this.pos.set(seatX, floorY + CAPSULE_BOTTOM_OFFSET, seatZ);
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
+    this.character.root.position.set(seatX, floorY, seatZ);
+    this.character.root.rotation.y = seatYaw;
+    this.character.setActivityAnimation('sit');
+  }
+
+  public isSitting(): boolean {
+    return this.character.getActivityAnimation() === 'sit';
+  }
+
+  public standUp(): void {
+    this.collider.setEnabled(true);
+    if (this.seatedReturnPos) {
+      this.teleportTo(
+        this.seatedReturnPos.x,
+        this.seatedReturnPos.y,
+        this.seatedReturnPos.z,
+        this.seatedReturnPos.yaw,
+      );
+      this.seatedReturnPos = null;
+    }
+    this.character.setActivityAnimation('none');
+  }
+
+  public setActivityAnimation(kind: PlayerActivityAnim, durationSec = 0): void {
+    if (kind !== 'sit') {
+      this.seatedReturnPos = null;
+    }
+    this.character.setActivityAnimation(kind, durationSec);
+  }
+
   public getMoney(): number {
     return this.money;
   }
@@ -199,6 +264,22 @@ export class PlayerController {
 
     const axes = input.getAxes();
     const wantsJump = input.consumeJump();
+
+    if (this.isSitting()) {
+      if (Math.abs(axes.forward) > 0.1 || Math.abs(axes.right) > 0.1 || wantsJump) {
+        this.standUp();
+      } else {
+        this.character.update(dt, 0, 0, 'IDLE');
+        return;
+      }
+    } else if (this.character.getActivityAnimation() !== 'none') {
+      if (Math.abs(axes.forward) > 0.1 || Math.abs(axes.right) > 0.1 || wantsJump) {
+        this.character.setActivityAnimation('none');
+      } else {
+        this.character.update(dt, 0, 0, 'IDLE');
+        return;
+      }
+    }
 
     if (wantsJump) {
       this.jumpBufferTimer = 0.13;

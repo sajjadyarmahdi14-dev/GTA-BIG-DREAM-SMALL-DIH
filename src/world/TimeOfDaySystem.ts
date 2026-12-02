@@ -120,6 +120,7 @@ export class TimeOfDaySystem {
     if (mode === 'day') this.hours = 14.0;
     else if (mode === 'evening') this.hours = 18.4;
     else if (mode === 'night') this.hours = 22.8;
+    this.syncPhaseFromHours();
   }
 
   public getMode(): TimeOfDayMode {
@@ -128,6 +129,31 @@ export class TimeOfDaySystem {
 
   public setHours(hours: number): void {
     this.hours = ((hours % 24) + 24) % 24;
+    this.syncPhaseFromHours();
+  }
+
+  public advanceHours(deltaHours: number): void {
+    this.hours = (((this.hours + deltaHours) % 24) + 24) % 24;
+    this.syncPhaseFromHours();
+  }
+
+  private syncPhaseFromHours(): void {
+    if (this.hours >= 17.4 && this.hours < 20.0) {
+      this.phase = 'EVENING';
+    } else if (this.hours >= 20.0 || this.hours < 5.6) {
+      this.phase = 'NIGHT';
+    } else {
+      this.phase = 'DAY';
+    }
+    for (let i = 0; i < KEYFRAMES.length - 1; i++) {
+      const a = KEYFRAMES[i];
+      const b = KEYFRAMES[i + 1];
+      if (this.hours >= a.hour && this.hours <= b.hour) {
+        const t = THREE.MathUtils.clamp((this.hours - a.hour) / Math.max(0.0001, b.hour - a.hour), 0, 1);
+        this.nightFactor = THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t);
+        break;
+      }
+    }
   }
 
   public getHours(): number {
