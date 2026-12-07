@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { Vehicle } from '../vehicles/Vehicle.ts';
+import type { CharacterRelationshipState, SpecialCharacterId } from './NPCTypes.ts';
 import { NPC_BOTTOM_OFFSET, NPC_CAPSULE_HALF_HEIGHT, NPC_CAPSULE_RADIUS, type NPCEntity } from './NPCEntity.ts';
 
 export class CompanionManager {
   private companions: NPCEntity[] = [];
   private boardingTimer = 0;
   private followStuckStrikes = 0;
+  private combatAssistCooldown = 0;
 
   public getActiveCompanion(): NPCEntity | null {
     return this.companions[0] ?? null;
@@ -16,7 +18,11 @@ export class CompanionManager {
     return this.companions.length > 0;
   }
 
-  public recruit(npc: NPCEntity, activeVehicle: Vehicle | null): void {
+  public recruit(
+    npc: NPCEntity,
+    activeVehicle: Vehicle | null,
+    stance?: CharacterRelationshipState['stance'],
+  ): void {
     const existing = this.getActiveCompanion();
     if (existing && existing !== npc) {
       this.dismiss(activeVehicle);
@@ -29,12 +35,25 @@ export class CompanionManager {
     npc.memory.wasRecruited = true;
     npc.memory.wasDismissedOrAbandoned = false;
     npc.health = Math.max(npc.health, Math.round(npc.maxHealth * 0.75));
+    npc.collider.setEnabled(true);
+    npc.mesh.root.visible = true;
+    npc.mesh.root.rotation.set(0, npc.yaw, 0);
     npc.state = 'Following';
     npc.stateTimer = 2.0;
     this.followStuckStrikes = 0;
     this.boardingTimer = 0;
 
-    if (npc.spec.specialId === 'amir') {
+    if (stance === 'loyal_partner') {
+      if (npc.spec.specialId === 'amir') npc.setBark('All in with you, cousin—watch our blind spot.', 3.4);
+      else if (npc.spec.specialId === 'mersad') npc.setBark('DAY ONE CREW!! Let us own this avenue!', 3.4);
+      else if (npc.spec.specialId === 'sajjad') npc.setBark('Twin juggernauts rolling out! Stay sharp!', 3.4);
+      else npc.setBark('Got your back all the way!', 3.0);
+    } else if (stance === 'strained') {
+      if (npc.spec.specialId === 'amir') npc.setBark('I am riding along—just do not pull another stunt.', 3.4);
+      else if (npc.spec.specialId === 'mersad') npc.setBark('Alright, coming—but you still owe me backup.', 3.4);
+      else if (npc.spec.specialId === 'sajjad') npc.setBark('Only doing this because Marco expects backup.', 3.4);
+      else npc.setBark('Alright, let us get it over with.', 3.0);
+    } else if (npc.spec.specialId === 'amir') {
       npc.setBark('Alright, lead the way. Don’t do anything dumb.', 3.4);
     } else if (npc.spec.specialId === 'mersad') {
       npc.setBark('BET! We rolling together?! Put some bass on!', 3.4);
@@ -217,6 +236,7 @@ export class CompanionManager {
     activeVehicle: Vehicle | null,
     physics: PhysicsWorld,
     allNpcs: readonly NPCEntity[],
+    relationships?: Readonly<Record<SpecialCharacterId, CharacterRelationshipState>>,
   ): void {
     const c = this.getActiveCompanion();
     if (!c || !c.isAlive()) return;
@@ -299,6 +319,51 @@ export class CompanionManager {
       c.assignedVehicleId = activeVehicle.id;
       this.boardingTimer = 0;
       return;
+    }
+
+    this.combatAssistCooldown = Math.max(0, this.combatAssistCooldown - dt);
+    if (!activeVehicle) {
+      let nearestHostile: NPCEntity | null = null;
+      let bestHostileDist = 11.5;
+      for (const other of allNpcs) {
+        if (!other.spec.isMissionHostile || !other.isAlive()) continue;
+        const d = Math.hypot(other.x - c.x, other.z - c.z);
+        if (d < bestHostileDist) {
+          bestHostileDist = d;
+          nearestHostile = other;
+        }
+      }
+      if (nearestHostile) {
+        if (bestHostileDist > 1.75) {
+          const assist = c.stepMovement(
+            dt,
+            nearestHostile.x,
+            nearestHostile.z,
+            5.4,
+            physics,
+            allNpcs,
+            playerX,
+            playerZ,
+            false,
+            true,
+          );
+          c.updateVisualAnimation(dt, assist.horizSpeed);
+        } else {
+          c.faceTowards(nearestHostile.x, nearestHostile.z, dt, 14);
+          if (this.combatAssistCooldown <= 0) {
+            const rel = c.spec.specialId ? relationships?.[c.spec.specialId] : undefined;
+            const punchDamage =
+              rel?.stance === 'loyal_partner' ? 29 : rel?.stance === 'strained' || rel?.stance === 'estranged' ? 18 : 24;
+            const nextCooldown =
+              rel?.stance === 'loyal_partner' ? 0.85 : rel?.stance === 'strained' || rel?.stance === 'estranged' ? 1.55 : 1.15;
+            c.punchAnimTimer = 0.28;
+            this.combatAssistCooldown = nextCooldown;
+            nearestHostile.takeDamage(punchDamage, c.x, c.z, false, c.spec.id);
+          }
+          c.updateVisualAnimation(dt, 0);
+        }
+        return;
+      }
     }
 
     // Follow position trails slightly behind and to the right shoulder so camera view stays clear

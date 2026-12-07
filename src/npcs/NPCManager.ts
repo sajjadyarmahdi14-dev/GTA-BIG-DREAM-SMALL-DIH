@@ -10,7 +10,9 @@ import {
   SPECIAL_APPEARANCES,
   createDistrictPedestrianAppearance,
   createPoliceAppearance,
+  createStoryCharacterAppearance,
 } from './NPCVisualProfiles.ts';
+import type { MissionHostileSpawnSpec } from '../missions/MissionTypes.ts';
 
 export interface NPCMiniMapMarker {
   id: string;
@@ -281,7 +283,7 @@ export class NPCManager {
     const distantIdlePool: NPCEntity[] = [];
 
     for (const npc of this.npcs) {
-      if (npc.spec.role !== 'pedestrian' || npc.isCompanion) continue;
+      if (npc.spec.role !== 'pedestrian' || npc.isCompanion || npc.spec.isMissionActor) continue;
       const dist = Math.hypot(npc.x - playerX, npc.z - playerZ);
       if (dist <= 96) {
         nearbyAmbient++;
@@ -466,6 +468,59 @@ export class NPCManager {
     return ped;
   }
 
+  public spawnMissionHostile(h: MissionHostileSpawnSpec): NPCEntity {
+    const existing = this.getNpcById(h.id);
+    if (existing) {
+      this.disposeNpcInstance(existing);
+    }
+    const spec: NPCSpawnSpec = {
+      id: h.id,
+      name: h.name,
+      role: 'pedestrian',
+      personality: 'bold',
+      x: h.x,
+      y: h.y,
+      z: h.z,
+      yaw: 0,
+      homeX: h.x,
+      homeZ: h.z,
+      patrolRadius: 6,
+      walkSpeed: h.walkSpeed ?? 4.1,
+      maxHealth: h.maxHealth,
+      appearance: {
+        ...createStoryCharacterAppearance(h.variant),
+        id: h.id,
+        name: h.name,
+      },
+      isMissionActor: true,
+      isMissionHostile: true,
+    };
+    const spawned = this.spawnFromSpec(spec);
+    spawned.state = 'Combat';
+    spawned.targetHostileId = 'player';
+    spawned.stateTimer = 999;
+    if (h.bark) {
+      spawned.setBark(h.bark, 3.6);
+    }
+    return spawned;
+  }
+
+  public clearMissionActors(): void {
+    for (let i = this.npcs.length - 1; i >= 0; i--) {
+      if (this.npcs[i].spec.isMissionActor) {
+        this.npcs[i].dispose(this.scene, this.physics);
+        this.npcs.splice(i, 1);
+      }
+    }
+  }
+
+  private disposeNpcInstance(target: NPCEntity): void {
+    const idx = this.npcs.indexOf(target);
+    if (idx === -1) return;
+    target.dispose(this.scene, this.physics);
+    this.npcs.splice(idx, 1);
+  }
+
   public despawnAllPolice(): void {
     for (let i = this.npcs.length - 1; i >= 0; i--) {
       if (this.npcs[i].spec.role === 'police') {
@@ -632,6 +687,15 @@ export class NPCManager {
           label,
           color,
         });
+      } else if (npc.spec.isMissionHostile && npc.isAlive()) {
+        out.push({
+          id: npc.spec.id,
+          x: npc.x,
+          z: npc.z,
+          kind: 'police',
+          label: '!',
+          color: '#ff4f5e',
+        });
       } else if (npc.spec.role === 'police' && npc.isAlive()) {
         out.push({
           id: npc.spec.id,
@@ -742,6 +806,11 @@ export class NPCManager {
         npc.recoverTimer -= dt;
         npc.updateVisualAnimation(dt, 0);
         if (npc.recoverTimer <= 0) {
+          if (npc.spec.isMissionHostile) {
+            // Stay incapacitated cleanly during active combat objectives
+            npc.recoverTimer = 999;
+            continue;
+          }
           if (npc.spec.role === 'police') {
             npc.dispose(this.scene, this.physics);
             this.npcs.splice(i, 1);
@@ -780,7 +849,11 @@ export class NPCManager {
 
       // Distance-tiered visibility culling & AI step throttling for distant NPCs
       const highPriority =
-        npc.isCompanion || npc.spec.role === 'police' || npc.state === 'Combat' || npc.spec.role === 'special';
+        npc.isCompanion ||
+        npc.spec.role === 'police' ||
+        npc.state === 'Combat' ||
+        npc.spec.role === 'special' ||
+        Boolean(npc.spec.isMissionActor);
       if (!highPriority && distToPlayer > 68) {
         npc.mesh.root.visible = false;
         continue;
@@ -826,7 +899,7 @@ export class NPCManager {
           } else {
             npc.faceTowards(playerX, playerZ, dt, 12);
           }
-        } else if (distToPlayer > 38 || (npc.stateTimer <= 0 && npc.spec.role !== 'police')) {
+        } else if (distToPlayer > (npc.spec.isMissionHostile ? 58 : 38) || (npc.stateTimer <= 0 && npc.spec.role !== 'police' && !npc.spec.isMissionHostile)) {
           npc.state = 'Wandering';
           npc.pickNewWanderTarget();
         } else if (distToPlayer > 1.55) {

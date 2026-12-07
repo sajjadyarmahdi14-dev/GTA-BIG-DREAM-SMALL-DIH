@@ -118,7 +118,8 @@ export class NPCEntity {
       this.state !== 'Combat' &&
       this.state !== 'RidingVehicle' &&
       this.state !== 'EnteringVehicle' &&
-      this.spec.role !== 'police'
+      this.spec.role !== 'police' &&
+      !this.spec.isMissionHostile
     );
   }
 

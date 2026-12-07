@@ -119,6 +119,7 @@ export interface InteriorNpcBlueprint {
   lines: string[];
   /** Optional Story gate for cameo appearances (avoids conflicting with active Phase 4 outdoor missions) */
   requiresMissionCompleted?: string;
+  requiresMissionActive?: string;
   requiresNightOrEvening?: boolean;
   seedOffset: number;
 }
@@ -127,10 +128,13 @@ export interface WorldActivitySpot {
   id: string;
   label: string;
   promptAction: string;
-  kind: 'sit' | 'vending' | 'calisthenics';
+  kind: 'sit' | 'vending' | 'calisthenics' | 'story_stash';
   x: number;
   y: number;
   z: number;
   radius: number;
   seatYaw?: number;
+  requiresMissionCompleted?: string;
+  sideActivityId?: string;
+  rewardCash?: number;
 }

@@ -172,6 +172,8 @@ export class MissionUI {
     storyTotalCount: number,
     nextStarterDistanceMeters: number | null = null,
     nextStarterDir: string | null = null,
+    nextIsFailedRetry = false,
+    endingLabel: string | null = null,
   ): void {
     let key: string;
     if (snapshot) {
@@ -208,13 +210,15 @@ export class MissionUI {
 
     if (nextMission) {
       const distBucket = nextStarterDistanceMeters ?? -1;
-      key = `N:${nextMission.id}:${storyDoneCount}:${distBucket}:${nextStarterDir ?? ''}`;
+      key = `N:${nextMission.id}:${storyDoneCount}:${distBucket}:${nextStarterDir ?? ''}:${nextIsFailedRetry ? 1 : 0}`;
       if (key === this.lastTrackerKey) return;
       this.lastTrackerKey = key;
 
       this.trackerRoot.classList.remove('hidden');
       this.trackerRoot.classList.add('is-idle');
-      this.trackerTitleEl.textContent = `MISSION AVAILABLE (${storyDoneCount}/${storyTotalCount})`;
+      this.trackerTitleEl.textContent = nextIsFailedRetry
+        ? `RETRY MISSION (${storyDoneCount}/${storyTotalCount})`
+        : `MISSION AVAILABLE (${storyDoneCount}/${storyTotalCount})`;
       this.trackerObjectiveEl.textContent = `${nextMission.title} — ${nextMission.starterPosition.label}`;
       const distStr =
         nextStarterDistanceMeters !== null
@@ -225,14 +229,14 @@ export class MissionUI {
       return;
     }
 
-    key = `DONE:${storyDoneCount}/${storyTotalCount}`;
+    key = `DONE:${storyDoneCount}/${storyTotalCount}:${endingLabel ?? ''}`;
     if (key === this.lastTrackerKey) return;
     this.lastTrackerKey = key;
     this.trackerRoot.classList.remove('hidden');
     this.trackerRoot.classList.add('is-idle');
     this.trackerTitleEl.textContent = `STORY COMPLETE (${storyDoneCount}/${storyTotalCount})`;
     this.trackerObjectiveEl.textContent = 'Free Roam in Jelly City';
-    this.trackerMetaEl.textContent = 'More chapters unlocked in future updates';
+    this.trackerMetaEl.textContent = endingLabel ?? 'Act I & Act II Complete • Free Roam';
     this.trackerOptionalEl.classList.add('hidden');
   }
 

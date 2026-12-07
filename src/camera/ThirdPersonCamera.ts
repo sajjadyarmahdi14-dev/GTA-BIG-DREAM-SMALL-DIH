@@ -22,6 +22,15 @@ export interface CameraTargetParams {
   boosting?: boolean;
   interiorMode?: boolean;
   minFloorY?: number;
+  cinematicFrame?: {
+    posX: number;
+    posY: number;
+    posZ: number;
+    lookX: number;
+    lookY: number;
+    lookZ: number;
+    fov?: number;
+  } | null;
 }
 
 export class ThirdPersonCamera {
@@ -79,6 +88,48 @@ export class ThirdPersonCamera {
     }
 
     const hasLookInput = Math.abs(lookDelta.dx) > 0.01 || Math.abs(lookDelta.dy) > 0.01;
+    if (params.cinematicFrame) {
+      const cf = params.cinematicFrame;
+      const desiredFov = cf.fov ?? 52;
+      if (Math.abs(desiredFov - this.currentFov) > 0.05) {
+        this.currentFov = THREE.MathUtils.lerp(this.currentFov, desiredFov, Math.min(1, dt * 6));
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.smoothTarget.set(cf.lookX, cf.lookY, cf.lookZ);
+      this.desiredCamPos.set(cf.posX, cf.posY, cf.posZ);
+      this.rayDir.subVectors(this.desiredCamPos, this.smoothTarget);
+      const dist = this.rayDir.length();
+      let safeDist = dist;
+      if (dist > 0.01) {
+        this.rayDir.divideScalar(dist);
+        const hit = physics.castRay(
+          { x: this.smoothTarget.x, y: this.smoothTarget.y, z: this.smoothTarget.z },
+          { x: this.rayDir.x, y: this.rayDir.y, z: this.rayDir.z },
+          dist,
+          undefined,
+          excludeHandles,
+        );
+        if (hit) {
+          safeDist = Math.max(1.25, hit.distance - 0.35);
+        }
+      }
+      const floorClamp = params.minFloorY ?? 0.45;
+      const safeX = this.smoothTarget.x + this.rayDir.x * safeDist;
+      const safeY = Math.max(floorClamp, this.smoothTarget.y + this.rayDir.y * safeDist);
+      const safeZ = this.smoothTarget.z + this.rayDir.z * safeDist;
+      this.desiredCamPos.set(safeX, safeY, safeZ);
+      if (this.camera.position.distanceTo(this.desiredCamPos) > 24) {
+        this.camera.position.copy(this.desiredCamPos);
+      } else {
+        const blend = Math.min(1, dt * 8.5);
+        this.camera.position.lerp(this.desiredCamPos, blend);
+      }
+      this.camera.lookAt(this.smoothTarget);
+      this.hasInitializedTarget = false;
+      return;
+    }
+
     if (hasLookInput) {
       const sensScale = 0.0024 * sensitivity;
       this.yaw -= lookDelta.dx * sensScale;
@@ -94,6 +145,7 @@ export class ThirdPersonCamera {
     }
 
     // Direct zero-delay camera target tracking (eliminates sluggish camera lag on movement)
+    const returningFromCut = !this.hasInitializedTarget;
     if (!this.hasInitializedTarget) {
       this.smoothTarget.copy(params.targetPos);
       this.hasInitializedTarget = true;
@@ -172,11 +224,15 @@ export class ThirdPersonCamera {
     }
 
     const pullRate = clampedDist < this.currentDistance ? 38 : 16;
-    this.currentDistance = THREE.MathUtils.lerp(
-      this.currentDistance,
-      clampedDist,
-      Math.min(1, dt * pullRate),
-    );
+    if (returningFromCut && this.camera.position.distanceTo(this.smoothTarget) > 24) {
+      this.currentDistance = clampedDist;
+    } else {
+      this.currentDistance = THREE.MathUtils.lerp(
+        this.currentDistance,
+        clampedDist,
+        Math.min(1, dt * pullRate),
+      );
+    }
 
     // Subtle speed shake in vehicle mode at high speed
     let shakeX = 0;

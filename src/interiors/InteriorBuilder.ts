@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { NPCAppearanceConfig } from '../npcs/NPCTypes.ts';
+import { createStoryCharacterAppearance } from '../npcs/NPCVisualProfiles.ts';
 import { batchGroupMeshes } from '../world/GeometryBatcher.ts';
 import { getBuildingDef, INTERIOR_ORIGIN } from './InteriorCatalog.ts';
 import type {
@@ -610,6 +611,28 @@ export class InteriorBuilder {
             hairStyle: 'bob_cut',
           }),
         },
+        {
+          spec: {
+            id: 'int-story-rafi',
+            name: 'Rafi',
+            roleLabel: 'Harborview Broker',
+            localX: -5.4,
+            localY: 0.48,
+            localZ: 4.15,
+            yaw: Math.PI,
+            behavior: 'sitting',
+            behaviorState: 'Sitting',
+            requiresMissionActive: 'm6_cold_coffee',
+            lines: [
+              'Please keep your voice down—Victor has ears all over the commercial strip.',
+            ],
+            seedOffset: 8.8,
+          },
+          appearance: {
+            ...createStoryCharacterAppearance('rafi'),
+            id: 'int-story-rafi',
+          },
+        },
       );
     } else if (id === 'club_mirage') {
       backgroundHex = 0x160c24;
@@ -855,6 +878,28 @@ export class InteriorBuilder {
             shadesColor: 0x2ef2ff,
             hasChain: true,
           }),
+        },
+        {
+          spec: {
+            id: 'int-story-victor',
+            name: 'Victor',
+            roleLabel: 'Southport Broker',
+            localX: 3.1,
+            localY: 0,
+            localZ: -1.6,
+            yaw: 0.3,
+            behavior: 'chatting',
+            behaviorState: 'Talking',
+            requiresMissionActive: 'm9_midnight_shift',
+            lines: [
+              'Amir finally walked into a room where the exits cost extra. Let us talk business.',
+            ],
+            seedOffset: 9.5,
+          },
+          appearance: {
+            ...createStoryCharacterAppearance('victor'),
+            id: 'int-story-victor',
+          },
         },
       );
     } else if (id === 'iron_temple_gym') {

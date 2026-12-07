@@ -1930,4 +1930,272 @@ body.touch-layout.touch-landscape .mission-intro-desc {
   cursor: not-allowed;
 }
 
+/* Phase 8: Lightweight Cinematic Letterbox, Intro Card & Cutscene Skip */
+.cinematic-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 41;
+  pointer-events: none;
+}
+
+.cinematic-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 38px;
+  background: #06080c;
+  pointer-events: none;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.8);
+}
+
+.cinematic-bar-top {
+  top: 0;
+}
+
+.cinematic-bar-bottom {
+  bottom: 0;
+}
+
+.cinematic-overlay.is-no-bars .cinematic-bar {
+  display: none;
+}
+
+.cinematic-card {
+  position: fixed;
+  left: 34px;
+  bottom: 62px;
+  max-width: min(480px, 84vw);
+  padding: 12px 18px;
+  background: rgba(11, 14, 21, 0.88);
+  border-left: 4px solid #f2a93b;
+  border-radius: 6px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68);
+}
+
+.cinematic-kicker {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #34d890;
+  margin-bottom: 2px;
+}
+
+.cinematic-title {
+  font-family: Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif;
+  font-size: 32px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff6e5;
+  line-height: 1.05;
+}
+
+.cinematic-sub {
+  margin-top: 4px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: #cbd5e4;
+}
+
+.cinematic-skip-btn {
+  position: fixed;
+  right: 26px;
+  bottom: 52px;
+  z-index: 43;
+  pointer-events: auto;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 19, 28, 0.9);
+  color: #fff4df;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.cinematic-skip-btn:hover {
+  border-color: #f2a93b;
+  background: rgba(242, 169, 59, 0.24);
+}
+
+.dialogue-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dialogue-skip-btn {
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f7c252;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.dialogue-skip-btn:hover {
+  background: rgba(242, 169, 59, 0.22);
+  border-color: #f2a93b;
+}
+
+body.touch-layout.touch-landscape .cinematic-bar {
+  height: 22px;
+}
+
+body.touch-layout.touch-landscape .cinematic-card {
+  left: 18px;
+  bottom: 34px;
+  padding: 8px 12px;
+}
+
+body.touch-layout.touch-landscape .cinematic-title {
+  font-size: 22px;
+}
+
+body.touch-layout.touch-landscape .cinematic-skip-btn {
+  bottom: 32px;
+  right: 16px;
+}
+
+body.cinematic-active .hud-bottom-left,
+body.cinematic-active .hud-top-right,
+body.cinematic-active #driving-hud,
+body.cinematic-active #mission-tracker,
+body.cinematic-active #controls-banner,
+body.cinematic-active .prompt-stack,
+body.cinematic-active #bark-toast,
+body.cinematic-active .mobile-controls {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+body.cinematic-active #mission-banner {
+  top: 50px;
+}
+
+/* Phase 9: Story Choice Presentation, Stakes Tags & Consequence Ledger */
+.dialogue-overlay.is-story-decision .dialogue-card {
+  border-color: #34d890;
+  box-shadow: 0 0 0 1px rgba(52, 216, 144, 0.35), 0 22px 48px rgba(0, 0, 0, 0.85);
+  animation: decisionCardIn 160ms ease-out;
+}
+
+@keyframes decisionCardIn {
+  from {
+    opacity: 0.72;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dialogue-decision-kicker {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: rgba(52, 216, 144, 0.16);
+  border: 1px solid rgba(52, 216, 144, 0.55);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #34d890;
+}
+
+.choice-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.choice-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.choice-label-text {
+  line-height: 1.3;
+}
+
+.choice-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(242, 169, 59, 0.18);
+  border: 1px solid rgba(242, 169, 59, 0.55);
+  color: #f7c252;
+  white-space: nowrap;
+}
+
+.choice-stakes {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(212, 224, 238, 0.78);
+  line-height: 1.25;
+}
+
+.dialogue-choice-btn.is-disabled,
+.dialogue-choice-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.pause-consequence-ledger {
+  margin: 8px auto 0;
+  padding: 7px 11px;
+  border-radius: 5px;
+  background: rgba(52, 216, 144, 0.08);
+  border: 1px solid rgba(52, 216, 144, 0.28);
+  color: #cbead9;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-line;
+  text-align: left;
+}
+
+body.touch-layout.touch-landscape .dialogue-overlay.is-story-decision {
+  bottom: 10px;
+  width: min(580px, 90vw);
+}
+
+body.touch-layout.touch-landscape .dialogue-overlay.is-story-decision .dialogue-card {
+  padding: 10px 14px;
+}
+
+body.touch-layout.touch-landscape .dialogue-overlay.is-story-decision .dialogue-text {
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+body.touch-layout.touch-landscape .dialogue-overlay.is-story-decision .dialogue-choice-btn {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+
+
 

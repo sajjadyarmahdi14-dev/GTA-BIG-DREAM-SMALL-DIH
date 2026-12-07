@@ -1,5 +1,7 @@
+import type { CampaignEndingId } from '../missions/MissionTypes.ts';
 import type {
   CharacterMemory,
+  CharacterRelationshipState,
   DialogueChoice,
   DialogueTurn,
   NPCBehaviorState,
@@ -14,6 +16,8 @@ export interface DialogueContext {
   otherCompanionName: string | null;
   completedMissions?: readonly string[];
   storyFlags?: Readonly<Record<string, string>>;
+  relationship?: CharacterRelationshipState;
+  endingOutcome?: CampaignEndingId | null;
   availableMission?: { id: string; title: string; baseCash: number } | null;
 }
 
@@ -72,6 +76,12 @@ function companionManagementChoices(ctx: DialogueContext): DialogueChoice[] {
 }
 
 function recruitOrLeaveChoices(ctx: DialogueContext, recruitLabel: string): DialogueChoice[] {
+  if (ctx.relationship?.stance === 'estranged') {
+    return [
+      { id: 'chat_more', label: 'Hear him out', action: 'next', nextNodeId: 'banter' },
+      { id: 'leave', label: 'Back off for now', action: 'close' },
+    ];
+  }
   const recruitText = ctx.hasOtherCompanion
     ? `${recruitLabel} (Replaces ${ctx.otherCompanionName ?? 'current companion'})`
     : recruitLabel;
@@ -110,10 +120,16 @@ function getAmirTurn(
         choices: companionManagementChoices(ctx),
       };
     }
+    const compGreeting =
+      ctx.relationship?.stance === 'loyal_partner'
+        ? 'Right beside you, partner. Any block in Jelly City is ours when you call the shot.'
+        : ctx.relationship?.stance === 'strained'
+          ? 'Alright, I am in your passenger seat, just keep the heat down and do not short our split again.'
+          : 'I got your back, man. Need me to hold down this spot or roll with you?';
     return {
       speakerName,
       speakerRole,
-      text: 'I got your back, man. Need me to hold down this spot or roll with you?',
+      text: compGreeting,
       choices: companionManagementChoices(ctx),
     };
   }
@@ -144,9 +160,99 @@ function getAmirTurn(
     };
   }
 
+  if (!nodeId && ctx.availableMission?.id === 'm4_afterhours_ledger') {
+    const line =
+      ctx.storyFlags?.m3_mersad_verdict === 'exposed'
+        ? 'Pressed Mersad like you told me—he pointed straight at Promoter Carlos inside Club Mirage. Ready to chase that lead into Neon Quarter?'
+        : 'Covering for Mersad kept the street calm, and he remembered Promoter Carlos at Club Mirage passed him that tip. Ready to roll into Neon Quarter and shake Carlos down?';
+    return {
+      speakerName,
+      speakerRole,
+      text: line,
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Recruit Amir first'),
+      ],
+    };
+  }
+
+  if (!nodeId && ctx.availableMission?.id === 'm8_southport_manifest') {
+    const rafi = ctx.storyFlags?.m6_rafi_deal;
+    const text =
+      rafi === 'cut_deal'
+        ? 'Rafi actually held up his end—sent us Southport Dock lock codes while laying low! Take Mersad’s keycard down to Southport Industrial and grab Victor’s freight load.'
+        : 'Squeezing Rafi spooked Victor’s depot managers, so Southport will not greet you with open arms. Still—we have Mersad’s keycard now. Ready to boost Victor’s rig?';
+    return {
+      speakerName,
+      speakerRole,
+      text,
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Roll out with Amir first'),
+      ],
+    };
+  }
+
   if (!nodeId && !memory.trustedPlayer && ctx.completedMissions?.includes('m1_first_contact')) {
     memory.trustedPlayer = true;
     memory.suspicionStage = 4;
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m12_big_dream_real_city')) {
+    const ending = ctx.endingOutcome ?? (ctx.storyFlags?.m12_ending_choice === 'run_the_city' ? 'street_kings' : 'clean_slate');
+    const finaleText =
+      ending === 'burned_bridges'
+        ? 'You kept Victor’s leverage money, left our block divided, and expect to walk up smiling? Take care of Pacific Lofts on your own, cousin—we are not partners anymore.'
+        : ending === 'clean_slate'
+          ? 'Downtown Core is quiet again, Marco kept Iron Temple, Tasha kept Harborview Bistro—not bad for someone who walked off a greyhound with zero cash. Always proud to call you family.'
+          : 'Commercial leases from Pacific Lofts straight to Neon Quarter sitting in our name, Victor out of town, and our whole crew standing. Jelly City belongs to us now—ready to cruise?';
+    const roleLabel =
+      ending === 'burned_bridges'
+        ? 'Distanced Former Partner'
+        : ending === 'clean_slate'
+          ? 'Jelly City Operator'
+          : 'Jelly City Partner';
+    return {
+      speakerName,
+      speakerRole: roleLabel,
+      text: finaleText,
+      choices:
+        ctx.relationship?.stance === 'estranged' || ending === 'burned_bridges'
+          ? [{ id: 'leave', label: 'Say nothing and walk off', action: 'close' }]
+          : recruitOrLeaveChoices(ctx, 'Roll through the city (Recruit Amir)'),
+    };
+  }
+
+  if (!nodeId && ctx.relationship?.stance === 'estranged') {
+    return {
+      speakerName,
+      speakerRole: 'Guarded Street Operator',
+      text: `Watch your step walking back into my alley. After "${ctx.relationship.lastReason.toLowerCase()}", do not expect me jumping shotgun for fun anytime soon.`,
+      choices: [{ id: 'leave', label: 'Alright, I hear you', action: 'close' }],
+    };
+  }
+
+  if (!nodeId && ctx.relationship?.stance === 'strained') {
+    const skimNote =
+      ctx.storyFlags?.m1_parcel_cut === 'skim_envelope'
+        ? 'Still remember that peeled envelope seam at Commerce Corner, too. '
+        : '';
+    return {
+      speakerName,
+      speakerRole,
+      text: `${skimNote}We still got unfinished business across the city, so keep your head straight if you want me in the passenger seat.`,
+      choices: recruitOrLeaveChoices(ctx, 'Roll with me anyway (Recruit Amir)'),
+    };
   }
 
   if (!nodeId && ctx.completedMissions?.includes('m3_wrong_place')) {
@@ -371,6 +477,65 @@ function getMersadTurn(
     };
   }
 
+  if (!nodeId && ctx.availableMission?.id === 'm7_two_doors_down') {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'Okay DO NOT LAUGH—I swiped a keycard off Victor’s coat at Mirage to actually pull my weight for once, dropped it on Oakwood Basketball Court, and two giant dudes chased me into a bush! Help me get it back?!',
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Cruise first (Recruit Mersad)'),
+      ],
+    };
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m12_big_dream_real_city')) {
+    const ending = ctx.endingOutcome ?? (ctx.storyFlags?.m12_ending_choice === 'run_the_city' ? 'street_kings' : 'clean_slate');
+    const text =
+      ending === 'burned_bridges'
+        ? 'Hey... good job grabbing Victor’s briefcase or whatever, bro. Seriously, enjoy the cash. After how you treated everybody on the way up, I am staying on my own side of town.'
+        : ending === 'clean_slate'
+          ? 'YO—Tasha actually named a breakfast burrito after me at Harborview Bistro?! Still hitting Club Mirage every weekend too! Best crazy week of my life, bro!!'
+          : 'EXECUTIVE NIGHTLIFE ADVISOR AT CLUB MIRAGE! Tell Amir I already picked out three velvet ropes and zero decoy crates!! Ready to ride?!';
+    return {
+      speakerName,
+      speakerRole:
+        ending === 'burned_bridges'
+          ? 'Solo Nightlife Drifter'
+          : ending === 'street_kings'
+            ? 'Mirage VIP Coordinator'
+            : 'Nightlife Connector',
+      text,
+      choices:
+        ctx.relationship?.stance === 'estranged' || ending === 'burned_bridges'
+          ? [{ id: 'leave', label: 'Catch you around, Mersad', action: 'close' }]
+          : recruitOrLeaveChoices(ctx, 'Hit the streets with Mersad (Recruit)'),
+    };
+  }
+
+  if (!nodeId && ctx.relationship?.stance === 'estranged') {
+    return {
+      speakerName,
+      speakerRole: 'Bitter Nightlife Drifter',
+      text: 'Bro, no hard feelings? Actually—yeah, hard feelings! After leaving me holding the bag and exposing me on the block, find your own ride around town!',
+      choices: [{ id: 'leave', label: 'Leave him be', action: 'close' }],
+    };
+  }
+
+  if (!nodeId && ctx.relationship?.stance === 'loyal_partner') {
+    return {
+      speakerName,
+      speakerRole: 'Trusted Crew Connector',
+      text: 'YO!! My real day-one! Half of Neon Quarter owes me VIP bracelets after you backed me—whenever you say the word, I am jumping in shotgun!',
+      choices: recruitOrLeaveChoices(ctx, 'Roll out with Mersad (Loyal Partner)'),
+    };
+  }
+
   if (!nodeId && ctx.completedMissions?.includes('m3_wrong_place')) {
     const verdict = ctx.storyFlags?.m3_mersad_verdict;
     const reactionText =
@@ -472,6 +637,77 @@ function getSajjadTurn(
       speakerRole,
       text: 'HAHAHA! Did you actually try punching my abs?! My core ate your knuckles for breakfast, bro! Want round two or do you want backup?',
       choices: recruitOrLeaveChoices(ctx, 'Okay tough guy, join me (Recruit)'),
+    };
+  }
+
+  if (!nodeId && ctx.availableMission?.id === 'm5_heavy_diplomacy') {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'Hold every pose—some slick Harborview suit named Victor tried extorting Coach Marco at Iron Temple Gym! Nobody threatens my squat racks! Come to the gym with me—just prove you can hit the heavy bag first.',
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Recruit Sajjad as Companion'),
+      ],
+    };
+  }
+
+  if (!nodeId && ctx.availableMission?.id === 'm10_concrete_and_iron') {
+    return {
+      speakerName,
+      speakerRole,
+      text: 'Alright... stop smirking. Victor’s trucks are outside Jelly Mall and Auto Showroom moving on Iron Temple’s equipment right now. Even massive traps need a driver—let’s crush their convoy!',
+      choices: [
+        {
+          id: `start_${ctx.availableMission.id}`,
+          label: `Start Job: ${ctx.availableMission.title} ($${ctx.availableMission.baseCash})`,
+          action: 'start_mission',
+          missionId: ctx.availableMission.id,
+        },
+        ...recruitOrLeaveChoices(ctx, 'Recruit Sajjad as Companion'),
+      ],
+    };
+  }
+
+  if (!nodeId && ctx.completedMissions?.includes('m12_big_dream_real_city')) {
+    const ending = ctx.endingOutcome ?? (ctx.storyFlags?.m12_ending_choice === 'run_the_city' ? 'street_kings' : 'clean_slate');
+    const text =
+      ending === 'burned_bridges'
+        ? 'Marco kept the doors locked at Iron Temple just in case YOU tried knocking. You threw cash around like Victor—go hit curls with your bank account, stick-arms.'
+        : ending === 'clean_slate'
+          ? 'Victor is history, Marco kept Iron Temple Gym clean without shady landlords, and you held your ground in Downtown Core! Honestly? Maybe 60% of my upper-body presence rubbed off on you. Keep lifting!'
+          : 'Victor is history, our crew controls the block from Iron Temple to Neon Quarter, and nobody touches Coach Marco’s squat racks! Honestly? Maybe 65% of my upper-body presence rubbed off on you!';
+    return {
+      speakerName,
+      speakerRole: 'Iron Temple Heavyweight',
+      text,
+      choices:
+        ctx.relationship?.stance === 'estranged' || ending === 'burned_bridges'
+          ? [{ id: 'leave', label: 'Step back from the park lawn', action: 'close' }]
+          : recruitOrLeaveChoices(ctx, 'Roll out with Sajjad (Recruit)'),
+    };
+  }
+
+  if (!nodeId && ctx.relationship?.stance === 'estranged') {
+    return {
+      speakerName,
+      speakerRole: 'Hostile Gym Menace',
+      text: 'Do not walk up flexing near me after taking Victor’s handouts behind Iron Temple’s back! Carry your own groceries, stick-arms—I am not spotting you.',
+      choices: [{ id: 'leave', label: 'Walk away', action: 'close' }],
+    };
+  }
+
+  if (!nodeId && ctx.relationship?.stance === 'loyal_partner') {
+    return {
+      speakerName,
+      speakerRole: 'Iron Temple Partner',
+      text: 'Okay, upgrade complete: stick-arms officially graduated to iron cable! Nobody in Jelly City messes with our block while we stand shoulder to delts!',
+      choices: recruitOrLeaveChoices(ctx, 'Roll out with Sajjad (Loyal Partner)'),
     };
   }
 

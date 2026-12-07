@@ -11,7 +11,7 @@
 
       <div id="loading-screen" class="overlay-screen">
         <div class="loading-card">
-          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 4</div>
+          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 8</div>
           <h1 class="brand-title">GTA: BIG DREAM<br />SMALL DIH</h1>
           <div class="loading-bar-track">
             <div id="loading-bar-fill" class="loading-bar-fill"></div>
@@ -185,11 +185,26 @@
         </div>
       </div>
 
+      <div id="cinematic-overlay" class="cinematic-overlay hidden" aria-hidden="true">
+        <div class="cinematic-bar cinematic-bar-top"></div>
+        <div id="cinematic-card" class="cinematic-card hidden">
+          <div id="cinematic-kicker" class="cinematic-kicker">CHAPTER II</div>
+          <div id="cinematic-title" class="cinematic-title">The Neon Ledger</div>
+          <div id="cinematic-sub" class="cinematic-sub">Downtown North</div>
+        </div>
+        <button id="btn-cinematic-skip" class="cinematic-skip-btn" type="button">Skip Scene (Space)</button>
+        <div class="cinematic-bar cinematic-bar-bottom"></div>
+      </div>
+
       <div id="dialogue-overlay" class="dialogue-overlay hidden" role="dialog" aria-modal="false">
         <div class="dialogue-card">
+          <div id="dialogue-decision-kicker" class="dialogue-decision-kicker hidden">CRITICAL DECISION</div>
           <div class="dialogue-head">
             <span id="dialogue-speaker" class="dialogue-speaker">Name</span>
-            <span id="dialogue-role" class="dialogue-role">Role</span>
+            <div class="dialogue-head-right">
+              <span id="dialogue-role" class="dialogue-role">Role</span>
+              <button id="btn-dialogue-skip" class="dialogue-skip-btn hidden" type="button">Skip</button>
+            </div>
           </div>
           <p id="dialogue-text" class="dialogue-text">Dialogue text...</p>
           <div id="dialogue-choices" class="dialogue-choices"></div>
@@ -247,9 +262,10 @@
         <div class="pause-panel">
           <div class="pause-header">
             <span class="pause-badge">PAUSED</span>
-            <h2 id="pause-title">JELLY CITY • PHASE 7</h2>
-            <p class="pause-subtitle">Living City, Enterable Venues &amp; Urban Activities</p>
-            <p id="pause-mission-summary" class="pause-mission-summary">Story: 0 / 3 Missions Completed</p>
+            <h2 id="pause-title">JELLY CITY • PHASE 9</h2>
+            <p class="pause-subtitle">Meaningful Choices, Relationships &amp; Living Consequences</p>
+            <p id="pause-mission-summary" class="pause-mission-summary">Story: 0 / 12 Missions Completed</p>
+            <p id="pause-consequence-ledger" class="pause-consequence-ledger"></p>
           </div>
 
           <div class="pause-controls-grid">

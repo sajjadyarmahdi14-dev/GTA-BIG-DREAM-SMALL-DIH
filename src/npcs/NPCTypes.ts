@@ -20,6 +20,32 @@ export type NPCRole = 'pedestrian' | 'special' | 'police';
 
 export type SpecialCharacterId = 'amir' | 'mersad' | 'sajjad';
 
+export type CharacterStance =
+  | 'loyal_partner'
+  | 'allied'
+  | 'guarded'
+  | 'strained'
+  | 'estranged';
+
+export interface CharacterRelationshipState {
+  trust: number;
+  respect: number;
+  tension: number;
+  stance: CharacterStance;
+  lastReason: string;
+}
+
+export interface CharacterRelationshipDelta {
+  trust?: number;
+  respect?: number;
+  tension?: number;
+  reason?: string;
+}
+
+export type RelationshipDeltaMap = Partial<
+  Record<SpecialCharacterId, CharacterRelationshipDelta>
+>;
+
 export type NPCPersonality = 'chill' | 'nervous' | 'bold' | 'party' | 'street' | 'gym' | 'cop';
 
 export type BodyBuild = 'slim' | 'average' | 'athletic' | 'muscular' | 'heavyset';
@@ -100,6 +126,10 @@ export interface DialogueChoice {
   nextNodeId?: string;
   missionId?: string;
   decisionOptionIndex?: number;
+  badge?: string;
+  consequenceHint?: string;
+  disabled?: boolean;
+  disabledReason?: string;
 }
 
 export interface DialogueTurn {
@@ -107,6 +137,8 @@ export interface DialogueTurn {
   speakerRole: string;
   text: string;
   choices: DialogueChoice[];
+  isMajorDecision?: boolean;
+  decisionKicker?: string;
 }
 
 export interface NPCAppearanceConfig {
@@ -167,4 +199,6 @@ export interface NPCSpawnSpec {
   walkSpeed: number;
   maxHealth: number;
   appearance: NPCAppearanceConfig;
+  isMissionActor?: boolean;
+  isMissionHostile?: boolean;
 }

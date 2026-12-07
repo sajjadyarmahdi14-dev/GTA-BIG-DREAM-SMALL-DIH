@@ -18,7 +18,9 @@ export class PauseMenu {
   private respawnBtn: HTMLButtonElement;
   private resetStoryBtn: HTMLButtonElement;
   private missionSummaryEl: HTMLElement;
+  private consequenceSummaryEl: HTMLElement | null;
   private onGetMissionSummary?: () => string;
+  private onGetConsequenceSummary?: () => string;
 
   private settings: SettingsManager;
 
@@ -30,11 +32,13 @@ export class PauseMenu {
       onRespawn: () => void;
       onResetStory?: () => void;
       getMissionSummary?: () => string;
+      getConsequenceSummary?: () => string;
       onInteractionSound?: () => void;
     },
   ) {
     this.settings = settings;
     this.onGetMissionSummary = callbacks.getMissionSummary;
+    this.onGetConsequenceSummary = callbacks.getConsequenceSummary;
     this.root = this.requireEl('pause-menu');
     this.sensInput = this.requireEl('setting-sensitivity') as HTMLInputElement;
     this.sensVal = this.requireEl('val-sensitivity');
@@ -51,6 +55,7 @@ export class PauseMenu {
     this.respawnBtn = this.requireEl('btn-respawn') as HTMLButtonElement;
     this.resetStoryBtn = this.requireEl('btn-reset-save') as HTMLButtonElement;
     this.missionSummaryEl = this.requireEl('pause-mission-summary');
+    this.consequenceSummaryEl = document.getElementById('pause-consequence-ledger');
 
     this.syncFromSettings();
 
@@ -142,6 +147,9 @@ export class PauseMenu {
     this.perfHudInput.checked = s.showPerfHud;
     if (this.onGetMissionSummary) {
       this.missionSummaryEl.textContent = this.onGetMissionSummary();
+    }
+    if (this.consequenceSummaryEl && this.onGetConsequenceSummary) {
+      this.consequenceSummaryEl.textContent = this.onGetConsequenceSummary();
     }
   }
 

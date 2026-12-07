@@ -46,6 +46,11 @@ export class InteriorManager {
 
   private exteriorReturn: { x: number; y: number; z: number; yaw: number } | null = null;
   private transitionTimer = 0;
+  private rafiLockboxMesh: THREE.Group | null = null;
+  private lockboxResources: { geos: THREE.BufferGeometry[]; mats: THREE.Material[] } = {
+    geos: [],
+    mats: [],
+  };
 
   constructor(scene: THREE.Scene, physics: PhysicsWorld, blueprint: WorldBlueprint) {
     this.scene = scene;
@@ -91,6 +96,66 @@ export class InteriorManager {
       z: 6.2,
       radius: 2.4,
     });
+
+    // Optional Phase 8 story favor lockbox at Harborview Auto Showroom (unlocks after M6 Cold Coffee)
+    this.worldActivities.push({
+      id: 'side-rafi-stash',
+      label: "Rafi's Reserve Lockbox",
+      promptAction: "open Rafi's Harborview Lockbox (+$450)",
+      kind: 'story_stash',
+      x: 206,
+      y: SIDEWALK_TOP_Y + 0.04,
+      z: -188,
+      radius: 2.6,
+      requiresMissionCompleted: 'm6_cold_coffee',
+      sideActivityId: 'side_rafi_stash',
+      rewardCash: 450,
+    });
+
+    this.createRafiLockboxVisual(206, SIDEWALK_TOP_Y + 0.04, -188);
+  }
+
+  private createRafiLockboxVisual(x: number, y: number, z: number): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, y, z);
+
+    const boxGeo = new THREE.BoxGeometry(0.84, 0.48, 0.56);
+    const trimGeo = new THREE.BoxGeometry(0.88, 0.08, 0.6);
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x2a3340,
+      roughness: 0.4,
+      metalness: 0.65,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xf2a93b,
+      emissive: 0x8a5210,
+      emissiveIntensity: 0.5,
+      roughness: 0.35,
+      metalness: 0.5,
+    });
+    this.lockboxResources.geos.push(boxGeo, trimGeo);
+    this.lockboxResources.mats.push(bodyMat, trimMat);
+
+    const box = new THREE.Mesh(boxGeo, bodyMat);
+    box.position.y = 0.24;
+    const band = new THREE.Mesh(trimGeo, trimMat);
+    band.position.y = 0.42;
+    grp.add(box, band);
+    grp.visible = false;
+    this.scene.add(grp);
+    this.rafiLockboxMesh = grp;
+  }
+
+  public syncWorldActivityVisuals(
+    completedMissions: readonly string[],
+    completedSideActivities: readonly string[],
+  ): void {
+    if (!this.rafiLockboxMesh) return;
+    const unlocked =
+      !this.isInsideInterior() &&
+      completedMissions.includes('m6_cold_coffee') &&
+      !completedSideActivities.includes('side_rafi_stash');
+    this.rafiLockboxMesh.visible = unlocked;
   }
 
   public isInsideInterior(): boolean {
@@ -121,6 +186,7 @@ export class InteriorManager {
     id: InteriorId,
     completedMissions: readonly string[],
     timePhase: TimePhase,
+    activeMissionId: string | null = null,
   ): {
     def: BuildingEntranceDef;
     spawnX: number;
@@ -150,10 +216,14 @@ export class InteriorManager {
     const isEveningOrNight = timePhase === 'EVENING' || timePhase === 'NIGHT';
     for (const bp of build.npcBlueprints) {
       const s = bp.spec;
-      if (s.requiresMissionCompleted && !completedMissions.includes(s.requiresMissionCompleted)) {
+      if (s.requiresMissionActive && s.requiresMissionActive !== activeMissionId) {
         continue;
       }
-      if (s.requiresNightOrEvening && !isEveningOrNight) {
+      const missionM9MersadOverride = s.id === 'int-club-mersad' && activeMissionId === 'm9_midnight_shift';
+      if (s.requiresMissionCompleted && !completedMissions.includes(s.requiresMissionCompleted) && !missionM9MersadOverride) {
+        continue;
+      }
+      if (s.requiresNightOrEvening && !isEveningOrNight && !s.requiresMissionActive && !missionM9MersadOverride) {
         continue;
       }
       const rig = this.npcLib.buildHumanoidRig(bp.appearance);
@@ -206,7 +276,12 @@ export class InteriorManager {
     this.activeNpcs = [];
   }
 
-  public update(dt: number, playerX: number, playerZ: number): void {
+  public update(
+    dt: number,
+    playerX: number,
+    playerZ: number,
+    activeTalkingNpcId: string | null = null,
+  ): void {
     this.transitionTimer = Math.max(0, this.transitionTimer - dt);
     if (!this.activeBuild) return;
 
@@ -217,11 +292,18 @@ export class InteriorManager {
     for (let i = 0; i < this.activeNpcs.length; i++) {
       const n = this.activeNpcs[i];
       const r = n.rig;
-      if (n.talking) {
+      if (n.talking || (activeTalkingNpcId && n.spec.id === activeTalkingNpcId)) {
         const dx = playerX - n.worldX;
         const dz = playerZ - n.worldZ;
         r.root.rotation.y = Math.atan2(-dx, -dz);
         r.setExpression('happy');
+        r.hips.position.y = n.spec.behavior === 'sitting' ? 0.56 : 0.88;
+        if (n.spec.behavior === 'sitting') {
+          r.leftLegPivot.rotation.set(1.38, 0, 0);
+          r.rightLegPivot.rotation.set(1.38, 0, 0);
+          r.leftShinPivot.rotation.set(-1.35, 0, 0);
+          r.rightShinPivot.rotation.set(-1.35, 0, 0);
+        }
         const g = Math.sin(t * 4.0 + i);
         r.torsoPivot.rotation.set(0, g * 0.08, 0);
         r.headPivot.rotation.set(Math.sin(t * 2.8) * 0.05, g * 0.06, 0);
@@ -297,6 +379,10 @@ export class InteriorManager {
     py: number,
     pz: number,
     inVehicle: boolean,
+    completedMissions: readonly string[] = [],
+    completedSideActivities: readonly string[] = [],
+    priorityNpcId: string | null = null,
+    priorityActivityKind: 'workout' | 'dance' | 'shop' | null = null,
   ): NearbyInteriorAction | null {
     if (inVehicle) return null;
 
@@ -305,13 +391,38 @@ export class InteriorManager {
       const ly = py - INTERIOR_ORIGIN.y;
       const lz = pz - INTERIOR_ORIGIN.z;
 
+      if (priorityNpcId) {
+        for (const npc of this.activeNpcs) {
+          if (npc.spec.id !== priorityNpcId) continue;
+          const d = Math.hypot(px - npc.worldX, pz - npc.worldZ);
+          if (d <= 3.15 && Math.abs(py - npc.worldY) < 2.2) {
+            return {
+              kind: 'interior_npc',
+              promptText: `talk to ${npc.spec.name} (Mission)`,
+              mobileLabel: `Talk: ${npc.spec.name} ★`,
+              distance: d,
+              interiorNpc: npc,
+            };
+          }
+        }
+      }
+
       let best: NearbyInteriorAction | null = null;
       let bestDist = Infinity;
 
       for (const ia of this.activeBuild.interactables) {
         const d = Math.hypot(lx - ia.localX, lz - ia.localZ);
-        if (d <= ia.radius && Math.abs(ly - ia.localY) < 2.2 && d < bestDist) {
-          bestDist = d;
+        const matchesPriority =
+          priorityActivityKind === 'workout'
+            ? ia.kind === 'workout_weights' || ia.kind === 'workout_bag'
+            : priorityActivityKind === 'dance'
+              ? ia.kind === 'dance'
+              : priorityActivityKind === 'shop'
+                ? ia.kind === 'shop'
+                : false;
+        const effectiveDist = matchesPriority ? d - 1.25 : d;
+        if (d <= ia.radius && Math.abs(ly - ia.localY) < 2.2 && effectiveDist < bestDist) {
+          bestDist = effectiveDist;
           best = {
             kind: 'interior_interactable',
             promptText: ia.promptAction,
@@ -360,13 +471,26 @@ export class InteriorManager {
     let bestWorld: NearbyInteriorAction | null = null;
     let bestWorldDist = Infinity;
     for (const w of this.worldActivities) {
+      if (w.requiresMissionCompleted && !completedMissions.includes(w.requiresMissionCompleted)) {
+        continue;
+      }
+      if (w.sideActivityId && completedSideActivities.includes(w.sideActivityId)) {
+        continue;
+      }
       const d = Math.hypot(px - w.x, pz - w.z);
       if (d <= w.radius && Math.abs(py - w.y) < 2.2 && d < bestWorldDist) {
         bestWorldDist = d;
         bestWorld = {
           kind: 'world_activity',
           promptText: w.promptAction,
-          mobileLabel: w.kind === 'sit' ? 'Sit Down' : w.kind === 'vending' ? 'Buy Soda ($5)' : 'Work Out',
+          mobileLabel:
+            w.kind === 'sit'
+              ? 'Sit Down'
+              : w.kind === 'vending'
+                ? 'Buy Soda ($5)'
+                : w.kind === 'story_stash'
+                  ? 'Open Lockbox'
+                  : 'Work Out',
           distance: d,
           worldSpot: w,
         };
@@ -385,6 +509,14 @@ export class InteriorManager {
 
   public dispose(): void {
     this.exit();
+    if (this.rafiLockboxMesh) {
+      this.scene.remove(this.rafiLockboxMesh);
+      this.rafiLockboxMesh = null;
+    }
+    for (const g of this.lockboxResources.geos) g.dispose();
+    for (const m of this.lockboxResources.mats) m.dispose();
+    this.lockboxResources.geos = [];
+    this.lockboxResources.mats = [];
     this.npcLib?.dispose();
     this.npcLib = null;
   }
