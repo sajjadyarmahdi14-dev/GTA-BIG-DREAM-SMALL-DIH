@@ -478,21 +478,44 @@ function buildNightlifeBlock(ctx: CityBlockContext, bx: number, bz: number): voi
       awningColor: 0x8f1f58,
       neonAccentColor: 0xff3e9d,
     });
-    // Rooftop luminous marquee cube
-    const signBox = new THREE.Mesh(
-      ctx.trackGeo(new THREE.BoxGeometry(16, 2.4, 1.1)),
+    // Framed Art-Deco illuminated rooftop marquee signboard
+    const signFrame = new THREE.Mesh(
+      ctx.trackGeo(new THREE.BoxGeometry(16.8, 2.8, 0.95)),
+      ctx.materials.darkMetal,
+    );
+    signFrame.position.set(bx, SIDEWALK_TOP_Y + 14.0, bz + 7.45);
+    ctx.sceneRoot.add(signFrame);
+    const signFace = new THREE.Mesh(
+      ctx.trackGeo(new THREE.BoxGeometry(15.6, 1.5, 0.16)),
       ctx.materials.neonCyan,
     );
-    signBox.position.set(bx, SIDEWALK_TOP_Y + 14.0, bz + 7.5);
-    ctx.sceneRoot.add(signBox);
-    // Velvet queue stanchion rails (front entrance)
+    signFace.position.set(bx, SIDEWALK_TOP_Y + 14.0, bz + 7.95);
+    ctx.sceneRoot.add(signFace);
+    const signTrim = new THREE.Mesh(
+      ctx.trackGeo(new THREE.BoxGeometry(16.2, 0.24, 0.2)),
+      ctx.materials.neonPink,
+    );
+    signTrim.position.set(bx, SIDEWALK_TOP_Y + 15.05, bz + 7.95);
+    ctx.sceneRoot.add(signTrim);
+
+    // Velvet queue stanchions with brass spherical tops
+    const brassMat = ctx.getTintMat(0xd4a438, 0.28, 0.82);
+    const velvetMat = ctx.getTintMat(0x8c183c, 0.72);
     for (const qx of [-5, -2.5, 2.5, 5]) {
       const post = new THREE.Mesh(
-        ctx.trackGeo(new THREE.CylinderGeometry(0.08, 0.12, 0.95, 6)),
-        ctx.materials.neonGold,
+        ctx.trackGeo(new THREE.CylinderGeometry(0.06, 0.11, 0.92, 6)),
+        brassMat,
       );
-      post.position.set(bx + qx, SIDEWALK_TOP_Y + 0.48, bz + 12.5);
+      post.position.set(bx + qx, SIDEWALK_TOP_Y + 0.46, bz + 12.5);
       ctx.sceneRoot.add(post);
+      const finial = new THREE.Mesh(ctx.trackGeo(new THREE.SphereGeometry(0.085, 6, 6)), brassMat);
+      finial.position.set(bx + qx, SIDEWALK_TOP_Y + 0.96, bz + 12.5);
+      ctx.sceneRoot.add(finial);
+    }
+    for (const ropeX of [-3.75, 3.75]) {
+      const rope = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(2.5, 0.06, 0.06)), velvetMat);
+      rope.position.set(bx + ropeX, SIDEWALK_TOP_Y + 0.78, bz + 12.5);
+      ctx.sceneRoot.add(rope);
     }
     ctx.miniMapLandmarks.push({ name: 'CLUB MIRAGE', x: bx, z: bz, kind: 'nightlife' });
     addBlockAnchors(ctx, 'nightlife', [
@@ -532,12 +555,26 @@ function buildNightlifeBlock(ctx: CityBlockContext, bx: number, bz: number): voi
     neonAccentColor: neonB,
   });
 
-  // Glowing neon alley arch bar spanning between the two venues
+  // Grounded illuminated neon archway straddling the alley entrance
+  for (const px of [bx - 2.35, bx + 4.35]) {
+    const post = new THREE.Mesh(
+      ctx.trackGeo(new THREE.BoxGeometry(0.32, 4.9, 0.32)),
+      ctx.materials.darkMetal,
+    );
+    post.position.set(px, SIDEWALK_TOP_Y + 2.45, bz + 12);
+    ctx.sceneRoot.add(post);
+  }
+  const archFrame = new THREE.Mesh(
+    ctx.trackGeo(new THREE.BoxGeometry(7.2, 0.56, 0.42)),
+    ctx.materials.darkMetal,
+  );
+  archFrame.position.set(bx + 1, SIDEWALK_TOP_Y + 4.92, bz + 12);
+  ctx.sceneRoot.add(archFrame);
   const arch = new THREE.Mesh(
-    ctx.trackGeo(new THREE.BoxGeometry(7.0, 0.35, 0.35)),
+    ctx.trackGeo(new THREE.BoxGeometry(6.8, 0.24, 0.46)),
     r1 > 0.5 ? ctx.materials.neonPink : ctx.materials.neonCyan,
   );
-  arch.position.set(bx + 1, SIDEWALK_TOP_Y + 4.8, bz + 12);
+  arch.position.set(bx + 1, SIDEWALK_TOP_Y + 4.9, bz + 12);
   ctx.sceneRoot.add(arch);
 
   ctx.placeBench(bx + 1, bz - 16, 0, SIDEWALK_TOP_Y);
@@ -633,8 +670,22 @@ function buildIndustrialBlock(ctx: CityBlockContext, bx: number, bz: number): vo
     hasHvac: true,
   });
 
+  // Roll-up steel freight loading bay doors + yellow safety bollards along warehouse front
+  const hazardMat = ctx.getTintMat(0xdca01d, 0.6);
+  const shutterMat = ctx.getTintMat(0x4f565e, 0.55, 0.45);
+  for (const bayX of [bx - 11.5, bx - 0.5]) {
+    ctx.addVisualBox(bayX, SIDEWALK_TOP_Y, bz + 6.08, 4.6, 3.6, 0.16, ctx.materials.darkMetal, false, true);
+    ctx.addVisualBox(bayX, SIDEWALK_TOP_Y + 0.08, bz + 6.14, 4.1, 3.3, 0.12, shutterMat, false, true);
+    ctx.addVisualBox(bayX, SIDEWALK_TOP_Y + 3.5, bz + 6.18, 4.7, 0.22, 0.2, hazardMat, false, true);
+    for (const bxOff of [-2.55, 2.55]) {
+      const bollard = new THREE.Mesh(ctx.trackGeo(new THREE.CylinderGeometry(0.14, 0.16, 1.05, 6)), hazardMat);
+      bollard.position.set(bayX + bxOff, SIDEWALK_TOP_Y + 0.525, bz + 6.75);
+      ctx.sceneRoot.add(bollard);
+    }
+  }
+
   if (r2 > 0.48) {
-    // Cylindrical steel silos & tall factory chimney stacks
+    // Cylindrical steel silos & connecting overhead pipe manifold + factory chimney stack
     const siloMat = ctx.getTintMat(0x8a929a, 0.45, 0.55);
     const collarMat = ctx.getTintMat(0xd96b27, 0.65);
     for (const sz of [bz - 12, bz - 4]) {
@@ -645,8 +696,15 @@ function buildIndustrialBlock(ctx: CityBlockContext, bx: number, bz: number): vo
       silo.position.set(bx + 14, SIDEWALK_TOP_Y + 5.75, sz);
       silo.castShadow = true;
       ctx.sceneRoot.add(silo);
+      const domeCap = new THREE.Mesh(ctx.trackGeo(new THREE.ConeGeometry(2.65, 1.1, 10)), siloMat);
+      domeCap.position.set(bx + 14, SIDEWALK_TOP_Y + 12.0, sz);
+      ctx.sceneRoot.add(domeCap);
       ctx.addStaticCylinderCollider(`silo-${bx}-${sz}`, bx + 14, SIDEWALK_TOP_Y + 5.75, sz, 2.7, 5.75);
     }
+    const pipeBridge = new THREE.Mesh(ctx.trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 8.2, 6)), siloMat);
+    pipeBridge.rotation.x = Math.PI / 2;
+    pipeBridge.position.set(bx + 14, SIDEWALK_TOP_Y + 9.2, bz - 8);
+    ctx.sceneRoot.add(pipeBridge);
     const stack = new THREE.Mesh(
       ctx.trackGeo(new THREE.CylinderGeometry(0.95, 1.35, 18, 10)),
       ctx.materials.darkMetal,
@@ -796,6 +854,16 @@ function buildResidentialBlock(ctx: CityBlockContext, bx: number, bz: number): v
         roofColor: 0x5c4b41,
         hasParapet: true,
       });
+
+      // Brownstone entry stoops + trimmed evergreen planters facing side street
+      const hedgeMat = ctx.getTintMat(0x3a6833, 0.88);
+      const streetFaceZ = cz + (side > 0 ? -5.85 : 5.85);
+      for (const tx of [bx - 10, bx + 10]) {
+        ctx.addVisualBox(tx, SIDEWALK_TOP_Y, streetFaceZ, 2.8, 0.34, 1.3, ctx.materials.concrete, false, true);
+        for (const hSide of [-2.2, 2.2]) {
+          ctx.addVisualBox(tx + hSide, SIDEWALK_TOP_Y, streetFaceZ, 1.4, 0.68, 0.9, hedgeMat, true, true);
+        }
+      }
     }
     ctx.placeTree(bx - 19, bz - 15, SIDEWALK_TOP_Y, 0.95);
     ctx.placeTree(bx + 19, bz + 15, SIDEWALK_TOP_Y, 0.95);
@@ -852,8 +920,31 @@ function buildSuburbHouse(
 ): void {
   const wallMat = ctx.getTintMat(wallColor, 0.88);
   const roofMat = ctx.getTintMat(roofColor, 0.82);
+  const trimMat = ctx.getTintMat(0xf0ece3, 0.82);
+  const stoneMat = ctx.getTintMat(0x9a9387, 0.88);
+  const glassMat = ctx.getTintMat(0x273949, 0.24, 0.35);
 
+  // Subtle foundation plinth + main clapboard body
   ctx.addStaticBox(id, x, groundY, z, w, h, d, wallMat, 'PROP', true, true);
+  ctx.addVisualBox(x, groundY, z, w + 0.22, 0.32, d + 0.22, stoneMat, false, true);
+
+  // White corner trim boards for crisp suburban siding silhouette
+  for (const cx of [-1, 1]) {
+    for (const cz of [-1, 1]) {
+      ctx.addVisualBox(
+        x + cx * (w * 0.5 - 0.08),
+        groundY + 0.3,
+        z + cz * (d * 0.5 - 0.08),
+        0.26,
+        h - 0.32,
+        0.26,
+        trimMat,
+        false,
+        true,
+      );
+    }
+  }
+
   ctx.miniMapRects.push({
     x,
     z,
@@ -862,9 +953,9 @@ function buildSuburbHouse(
     kind: 'building',
   });
 
-  // Pitched 4-sided hip roof using ConeGeometry rotated 45 deg
-  const radius = Math.max(w, d) * 0.74;
-  const roofH = Math.max(2.0, h * 0.55);
+  // Pitched 4-sided hip roof with overhanging white fascia eaves + brick chimney
+  const radius = Math.max(w, d) * 0.79;
+  const roofH = Math.max(2.2, h * 0.58);
   const roof = new THREE.Mesh(
     ctx.trackGeo(new THREE.ConeGeometry(radius, roofH, 4)),
     roofMat,
@@ -874,25 +965,43 @@ function buildSuburbHouse(
   roof.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
   roof.castShadow = true;
   ctx.sceneRoot.add(roof);
+  ctx.addVisualBox(x, groundY + h - 0.16, z, w + 0.56, 0.22, d + 0.56, trimMat, false, true);
 
-  // Front porch canopy step (visual apron) + windows & front door
-  ctx.addVisualBox(
-    x,
-    groundY,
-    z + d / 2 + 0.9,
-    4.2,
-    0.26,
-    1.8,
-    ctx.materials.concrete,
-    false,
-    true,
-  );
+  const chimney = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(0.9, roofH * 0.72, 0.9)), ctx.getTintMat(0x7c4638, 0.9));
+  chimney.position.set(x + w * 0.28, groundY + h + roofH * 0.36, z - d * 0.22);
+  ctx.sceneRoot.add(chimney);
+
+  // Front concrete porch apron + twin white columns + overhead porch canopy
+  const porchZ = z + d / 2 + 1.05;
+  ctx.addVisualBox(x - 0.8, groundY, porchZ, 4.4, 0.26, 2.1, ctx.materials.concrete, false, true);
+  ctx.addVisualBox(x - 0.8, groundY + 2.75, porchZ, 4.5, 0.22, 2.2, roofMat, true, true);
+  for (const colX of [x - 2.75, x + 1.15]) {
+    ctx.addVisualBox(colX, groundY + 0.26, porchZ + 0.82, 0.2, 2.5, 0.2, trimMat, true, true);
+  }
+
+  // Front entry door + crisp white-framed windows with central mullions & sills on both front & rear
   const doorMat = ctx.getTintMat(0x523424, 0.75);
-  const winMat = ctx.getTintMat(0x2a3b4c, 0.35, 0.2);
-  ctx.addVisualBox(x, groundY + 0.26, z + d / 2 + 0.06, 1.3, 2.2, 0.14, doorMat, false, false);
-  for (const wx of [-w * 0.28, w * 0.28]) {
-    ctx.addVisualBox(x + wx, groundY + h * 0.52, z + d / 2 + 0.05, 1.8, 1.4, 0.12, winMat, false, false);
-    ctx.addVisualBox(x + wx, groundY + h * 0.52, z - d / 2 - 0.05, 1.8, 1.4, 0.12, winMat, false, false);
+  ctx.addVisualBox(x - 0.8, groundY + 0.26, z + d / 2 + 0.04, 1.48, 2.34, 0.1, trimMat, false, false);
+  ctx.addVisualBox(x - 0.8, groundY + 0.26, z + d / 2 + 0.07, 1.24, 2.2, 0.1, doorMat, false, false);
+
+  // Sectional white garage door on the right bay (only when wide enough)
+  if (w >= 11) {
+    ctx.addVisualBox(x + w * 0.28, groundY + 0.05, z + d / 2 + 0.05, 3.2, 2.35, 0.12, trimMat, false, true);
+    ctx.addVisualBox(x + w * 0.28, groundY + 1.18, z + d / 2 + 0.12, 3.05, 0.06, 0.06, stoneMat, false, false);
+    ctx.addVisualBox(x + w * 0.28, groundY + 1.75, z + d / 2 + 0.12, 3.05, 0.06, 0.06, stoneMat, false, false);
+  }
+
+  for (const wx of [-w * 0.31, w * 0.08, w * 0.31]) {
+    if (wx > 0 && w >= 11 && wx < w * 0.25) continue;
+    const winH = h * 0.44;
+    for (const faceZ of [z + d / 2 + 0.04, z - d / 2 - 0.04]) {
+      if (faceZ > z && wx > 0 && w >= 11) continue;
+      const signZ = faceZ > z ? 1 : -1;
+      ctx.addVisualBox(x + wx, groundY + winH - 0.08, faceZ, 1.88, 1.48, 0.1, trimMat, false, false);
+      ctx.addVisualBox(x + wx, groundY + winH, faceZ + signZ * 0.03, 1.62, 1.28, 0.09, glassMat, false, false);
+      ctx.addVisualBox(x + wx, groundY + winH, faceZ + signZ * 0.05, 0.08, 1.28, 0.09, trimMat, false, false);
+      ctx.addVisualBox(x + wx, groundY + winH - 0.16, faceZ + signZ * 0.06, 1.98, 0.1, 0.16, stoneMat, false, true);
+    }
   }
 }
 

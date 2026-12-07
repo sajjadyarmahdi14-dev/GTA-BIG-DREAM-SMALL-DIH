@@ -15,6 +15,9 @@ function lerpAngle(current: number, target: number, factor: number): number {
 export interface CameraTargetParams {
   targetPos: THREE.Vector3;
   mode: 'foot' | 'vehicle';
+  aiming?: boolean;
+  onFootSpeed?: number;
+  sprinting?: boolean;
   vehicleYaw?: number;
   vehicleSpeed?: number;
   vehicleTopSpeed?: number;
@@ -41,6 +44,7 @@ export class ThirdPersonCamera {
   private manualLookCooldown = 0;
   private currentDistance = ON_FOOT_DISTANCE;
   private currentFov = 60;
+  private currentShoulderOffset = 0;
   private smoothTarget = new THREE.Vector3();
   private hasInitializedTarget = false;
   private desiredCamPos = new THREE.Vector3();
@@ -150,12 +154,18 @@ export class ThirdPersonCamera {
       this.smoothTarget.copy(params.targetPos);
       this.hasInitializedTarget = true;
     } else {
-      const trackSpeed = params.mode === 'vehicle' ? 28 : 48;
-      this.smoothTarget.lerp(params.targetPos, Math.min(1, dt * trackSpeed));
+      const horizTrack = params.mode === 'vehicle' ? 24 : 20;
+      const vertTrack = params.mode === 'vehicle' ? 18 : 13;
+      const alphaXZ = 1 - Math.exp(-horizTrack * dt);
+      const alphaY = 1 - Math.exp(-vertTrack * dt);
+      this.smoothTarget.x = THREE.MathUtils.lerp(this.smoothTarget.x, params.targetPos.x, alphaXZ);
+      this.smoothTarget.z = THREE.MathUtils.lerp(this.smoothTarget.z, params.targetPos.z, alphaXZ);
+      this.smoothTarget.y = THREE.MathUtils.lerp(this.smoothTarget.y, params.targetPos.y, alphaY);
     }
 
     let desiredDist = ON_FOOT_DISTANCE + this.zoomOffset * 0.45;
     let targetFov = 60;
+    let shoulderRightOffset = 0;
 
     if (params.mode === 'vehicle') {
       const vSpeed = Math.abs(params.vehicleSpeed ?? 0);
@@ -183,54 +193,104 @@ export class ThirdPersonCamera {
     } else if (params.interiorMode) {
       this.pitch = THREE.MathUtils.clamp(this.pitch, -0.18, 0.58);
       desiredDist = THREE.MathUtils.clamp(2.9 + this.zoomOffset * 0.3, 1.85, 4.1);
+    } else if (params.aiming) {
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.28, 0.72);
+      desiredDist = 2.55;
+      targetFov = 46;
+      shoulderRightOffset = 0.54;
     } else {
-      desiredDist = THREE.MathUtils.clamp(desiredDist, 2.4, 8.2);
+      const footSpeed = params.onFootSpeed ?? 0;
+      const sprintPull = params.sprinting ? 0.45 : Math.min(0.22, footSpeed * 0.03);
+      desiredDist = THREE.MathUtils.clamp(desiredDist + sprintPull, 2.4, 8.6);
+      targetFov = 60 + (params.sprinting ? 4.8 : Math.min(2.0, footSpeed * 0.32));
     }
 
+    this.currentShoulderOffset = THREE.MathUtils.lerp(
+      this.currentShoulderOffset,
+      shoulderRightOffset,
+      1 - Math.exp(-11 * dt),
+    );
+    shoulderRightOffset = this.currentShoulderOffset;
+
     if (Math.abs(targetFov - this.currentFov) > 0.05) {
-      this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 6));
+      this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, 1 - Math.exp(-9 * dt));
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
 
     const cosPitch = Math.cos(this.pitch);
+    const dirRightX = Math.cos(this.yaw);
+    const dirRightZ = -Math.sin(this.yaw);
+    let safeShoulder = shoulderRightOffset;
+    if (Math.abs(safeShoulder) > 0.05) {
+      const shHit = physics.castRay(
+        { x: this.smoothTarget.x, y: this.smoothTarget.y, z: this.smoothTarget.z },
+        { x: dirRightX * Math.sign(safeShoulder), y: 0, z: dirRightZ * Math.sign(safeShoulder) },
+        Math.abs(safeShoulder) + 0.3,
+        undefined,
+        excludeHandles,
+      );
+      if (shHit) {
+        safeShoulder = Math.sign(safeShoulder) * Math.max(0.08, shHit.distance - 0.3);
+      }
+    }
+    const rightX = dirRightX * safeShoulder;
+    const rightZ = dirRightZ * safeShoulder;
+    const lookFocusX = this.smoothTarget.x + rightX;
+    const lookFocusY = this.smoothTarget.y + (params.aiming ? 0.06 : 0);
+    const lookFocusZ = this.smoothTarget.z + rightZ;
     const offsetX = Math.sin(this.yaw) * cosPitch * desiredDist;
     const offsetY = Math.sin(this.pitch) * desiredDist;
     const offsetZ = Math.cos(this.yaw) * cosPitch * desiredDist;
 
     this.desiredCamPos.set(
-      this.smoothTarget.x + offsetX,
-      this.smoothTarget.y + offsetY,
-      this.smoothTarget.z + offsetZ,
+      lookFocusX + offsetX,
+      lookFocusY + offsetY,
+      lookFocusZ + offsetZ,
     );
 
-    // Collision pullback ray from target pivot to desired camera position
-    this.rayDir.subVectors(this.desiredCamPos, this.smoothTarget);
+    // Collision pullback multi-ray sweep (distinguish thin street props from walls to prevent sudden snap jitter)
+    this.rayDir.set(
+      this.desiredCamPos.x - lookFocusX,
+      this.desiredCamPos.y - lookFocusY,
+      this.desiredCamPos.z - lookFocusZ,
+    );
     const fullDist = this.rayDir.length();
     let clampedDist = fullDist;
+    let solidHitCount = 0;
 
     if (fullDist > 0.001) {
       this.rayDir.divideScalar(fullDist);
-      const hit = physics.castRay(
-        { x: this.smoothTarget.x, y: this.smoothTarget.y, z: this.smoothTarget.z },
-        { x: this.rayDir.x, y: this.rayDir.y, z: this.rayDir.z },
-        fullDist,
-        undefined,
-        excludeHandles,
-      );
-      if (hit) {
-        clampedDist = Math.max(MIN_COLLISION_DISTANCE, hit.distance - 0.35);
+      const sideX = Math.cos(this.yaw) * 0.24;
+      const sideZ = -Math.sin(this.yaw) * 0.24;
+      for (const lat of [0, -1, 1]) {
+        const hit = physics.castRay(
+          {
+            x: lookFocusX + sideX * lat,
+            y: lookFocusY + (lat === 0 ? 0 : 0.08),
+            z: lookFocusZ + sideZ * lat,
+          },
+          { x: this.rayDir.x, y: this.rayDir.y, z: this.rayDir.z },
+          fullDist,
+          undefined,
+          excludeHandles,
+        );
+        if (hit && hit.distance > 0.55) {
+          solidHitCount++;
+          clampedDist = Math.min(clampedDist, Math.max(MIN_COLLISION_DISTANCE, hit.distance - 0.38));
+        }
       }
     }
 
-    const pullRate = clampedDist < this.currentDistance ? 38 : 16;
+    // Only snap fast when multiple rays confirm a broad wall/building; soften single thin-pole hits
+    const pullRate = clampedDist < this.currentDistance ? (solidHitCount >= 2 ? 32 : 13) : 10;
     if (returningFromCut && this.camera.position.distanceTo(this.smoothTarget) > 24) {
       this.currentDistance = clampedDist;
     } else {
       this.currentDistance = THREE.MathUtils.lerp(
         this.currentDistance,
         clampedDist,
-        Math.min(1, dt * pullRate),
+        1 - Math.exp(-pullRate * dt),
       );
     }
 
@@ -249,10 +309,10 @@ export class ThirdPersonCamera {
 
     const floorClamp = params.minFloorY ?? 0.45;
     this.camera.position.set(
-      this.smoothTarget.x + this.rayDir.x * this.currentDistance + shakeX,
-      Math.max(floorClamp, this.smoothTarget.y + this.rayDir.y * this.currentDistance + shakeY),
-      this.smoothTarget.z + this.rayDir.z * this.currentDistance,
+      lookFocusX + this.rayDir.x * this.currentDistance + shakeX,
+      Math.max(floorClamp, lookFocusY + this.rayDir.y * this.currentDistance + shakeY),
+      lookFocusZ + this.rayDir.z * this.currentDistance,
     );
-    this.camera.lookAt(this.smoothTarget);
+    this.camera.lookAt(lookFocusX, lookFocusY, lookFocusZ);
   }
 }

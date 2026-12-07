@@ -28,7 +28,7 @@ export class MissionMarkerMesh {
     const ringGeo = this.geo(new THREE.RingGeometry(1.15, 1.48, 24));
     ringGeo.rotateX(-Math.PI / 2);
 
-    const arrowGeo = this.geo(new THREE.ConeGeometry(0.34, 0.68, 6));
+    const arrowGeo = this.geo(new THREE.ConeGeometry(0.22, 0.44, 8));
     arrowGeo.rotateX(Math.PI);
 
     const propGeo = this.geo(new THREE.BoxGeometry(0.56, 0.38, 0.44));
@@ -37,7 +37,7 @@ export class MissionMarkerMesh {
     this.startRing = new THREE.Mesh(ringGeo, startMat);
     this.startRing.position.y = 0.06;
     this.startArrow = new THREE.Mesh(arrowGeo, startMat);
-    this.startArrow.position.y = 1.65;
+    this.startArrow.position.y = 2.15;
     this.startGroup.add(this.startRing, this.startArrow);
     this.startGroup.visible = false;
 
@@ -138,13 +138,13 @@ export class MissionMarkerMesh {
     const bob = Math.sin(this.animPhase) * 0.18;
 
     if (this.startGroup.visible) {
-      const baseH = this.startOverhead ? 2.45 : 1.65;
+      const baseH = this.startOverhead ? 2.55 : 2.15;
       this.startArrow.position.y = baseH + bob;
       this.startArrow.rotation.y += dt * 1.8;
     }
 
     if (this.objGroup.visible) {
-      const baseH = this.objOverhead ? 2.45 : 1.85;
+      const baseH = this.objOverhead ? 2.55 : 2.2;
       this.objArrow.position.y = baseH + bob;
       this.objArrow.rotation.y += dt * 2.2;
       if (this.objProp.visible) {

@@ -25,6 +25,13 @@ export interface DecisionHistoryEntry {
   chapter: number;
 }
 
+export interface WeaponSaveSlice {
+  owned: string[];
+  equipped: string;
+  mag: Record<string, number>;
+  reserve: Record<string, number>;
+}
+
 export interface SaveData {
   version: number;
   cash: number;
@@ -51,6 +58,7 @@ export interface SaveData {
   pendingConsequences: string[];
   triggeredConsequences: string[];
   endingOutcome: CampaignEndingId | null;
+  weapons?: WeaponSaveSlice;
 }
 
 export type SaveDataV1 = SaveData;
@@ -141,6 +149,12 @@ export function createDefaultSaveData(): SaveDataV1 {
     pendingConsequences: [],
     triggeredConsequences: [],
     endingOutcome: null,
+    weapons: {
+      owned: ['fists'],
+      equipped: 'fists',
+      mag: { fists: 0, bat: 0, pistol: 12, smg: 28 },
+      reserve: { fists: 0, bat: 0, pistol: 24, smg: 56 },
+    },
   };
 }
 
@@ -463,6 +477,32 @@ export class SaveSystem {
           storyFlags.m12_ending_choice === 'run_the_city' ? 'street_kings' : 'clean_slate';
       }
 
+      const validWeaponIds = new Set(['fists', 'bat', 'pistol', 'smg']);
+      const rawWeapons =
+        parsed.weapons && typeof parsed.weapons === 'object' ? parsed.weapons : null;
+      const ownedW = rawWeapons?.owned
+        ? Array.from(new Set(['fists', ...rawWeapons.owned.filter((w) => validWeaponIds.has(w))]))
+        : ['fists'];
+      const equippedW =
+        typeof rawWeapons?.equipped === 'string' && ownedW.includes(rawWeapons.equipped)
+          ? rawWeapons.equipped
+          : 'fists';
+      const sanitizeAmmoRec = (
+        rec: unknown,
+        defs: Record<string, number>,
+      ): Record<string, number> => {
+        const out = { ...defs };
+        if (rec && typeof rec === 'object' && !Array.isArray(rec)) {
+          for (const id of Object.keys(defs)) {
+            const v = (rec as Record<string, unknown>)[id];
+            if (typeof v === 'number' && Number.isFinite(v)) {
+              out[id] = Math.max(0, Math.min(999, Math.floor(v)));
+            }
+          }
+        }
+        return out;
+      };
+
       const loaded: SaveData = {
         version: SAVE_VERSION,
         cash,
@@ -486,6 +526,12 @@ export class SaveSystem {
         pendingConsequences,
         triggeredConsequences,
         endingOutcome,
+        weapons: {
+          owned: ownedW,
+          equipped: equippedW,
+          mag: sanitizeAmmoRec(rawWeapons?.mag, { fists: 0, bat: 0, pistol: 12, smg: 28 }),
+          reserve: sanitizeAmmoRec(rawWeapons?.reserve, { fists: 0, bat: 0, pistol: 24, smg: 56 }),
+        },
       };
 
       // Clear stale transient marker or persist v1->v2 migration immediately

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { DistrictKind } from '../core/Types.ts';
+import { CLIP_NOMINAL_SPEEDS, type SkeletalClipName } from '../characters/CharacterAnimationClips.ts';
 import { WORLD_HALF_EXTENT, getDistrictKindAt } from '../world/WorldMapData.ts';
 import type { BuiltNPCMesh } from './NPCAppearance.ts';
 import { createDefaultMemory } from './NPCDialogueData.ts';
@@ -53,6 +54,7 @@ export class NPCEntity {
 
   public punchCooldown = 0;
   public punchAnimTimer = 0;
+  public hitReactTimer = 0;
   public fleeFromX = 0;
   public fleeFromZ = 0;
   public recoverTimer = 0;
@@ -64,6 +66,10 @@ export class NPCEntity {
   private idleSeed = Math.random() * 100;
   private groundY: number;
   private groundRayCooldown = Math.random() * 0.09;
+  private lastDistToPlayer = 999;
+  private mixerAccumDt = 0;
+  private readonly walkClipVariant: SkeletalClipName;
+  private readonly idleClipVariant: SkeletalClipName;
   public lodAccumDt = 0;
 
   constructor(spec: NPCSpawnSpec, mesh: BuiltNPCMesh, physics: PhysicsWorld, scene: THREE.Scene) {
@@ -90,10 +96,19 @@ export class NPCEntity {
       NPC_CAPSULE_HALF_HEIGHT,
       NPC_CAPSULE_RADIUS,
     );
+    const idHash = spec.id.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 0);
+    if (spec.personality === 'street' || spec.personality === 'bold' || spec.personality === 'party') {
+      this.walkClipVariant = (idHash & 1) === 0 ? 'npc_walk_swagger' : 'walk_fwd';
+    } else if (spec.personality === 'chill' || spec.personality === 'nervous') {
+      this.walkClipVariant = 'npc_walk_casual';
+    } else {
+      this.walkClipVariant = 'walk_fwd';
+    }
+    this.idleClipVariant = (idHash & 2) === 0 ? 'idle' : 'npc_idle_casual';
     this.body = created.body;
     this.collider = created.collider;
 
-    this.mesh.root.scale.set(1, spec.appearance.heightScale, 1);
+    this.mesh.root.scale.setScalar(spec.appearance.heightScale);
     this.syncVisualPosition();
     scene.add(this.mesh.root);
   }
@@ -220,17 +235,20 @@ export class NPCEntity {
       this.memory.witnessedTrouble = true;
     }
 
-    // Small knockback impulse away from attacker
+    // Small knockback impulse away from attacker + physical stagger timer
     const kx = this.x - attackerX;
     const kz = this.z - attackerZ;
     const kLen = Math.hypot(kx, kz) || 1;
-    this.vx = (kx / kLen) * 4.5;
-    this.vz = (kz / kLen) * 4.5;
+    const knockMag = amount >= 45 ? 6.2 : 4.6;
+    this.vx = (kx / kLen) * knockMag;
+    this.vz = (kz / kLen) * knockMag;
+    this.hitReactTimer = 0.34;
 
     if (this.health <= 0) {
       this.state = 'Incapacitated';
       this.collider.setEnabled(false);
       this.recoverTimer = this.spec.role === 'special' || this.isCompanion ? 10 : 16;
+      this.mesh.skeletal?.playLocomotion('death', 0.1, 1.0);
       this.setBark(
         this.spec.specialId === 'sajjad'
           ? 'Bro... lucky shot... I wasn’t braced...'
@@ -242,6 +260,10 @@ export class NPCEntity {
         3.0,
       );
       return { knockedOut: true, foughtBack: false };
+    }
+
+    if (!this.isCompanion) {
+      this.mesh.skeletal?.triggerAction('hit_react', { blendIn: 0.04, blendOut: 0.14 });
     }
 
     // Companion shouldn't turn hostile on player over one accidental nudge unless dismissed & hit repeatedly
@@ -329,7 +351,7 @@ export class NPCEntity {
     this.vx = 0;
     this.vz = 0;
     this.vy = 0;
-    this.mesh.root.scale.set(1, this.spec.appearance.heightScale, 1);
+    this.mesh.root.scale.setScalar(this.spec.appearance.heightScale);
     this.collider.setEnabled(true);
     this.state = this.isCompanion ? 'Following' : 'Idle';
     this.stateTimer = 1.0;
@@ -421,7 +443,7 @@ export class NPCEntity {
       targetSpeed = 0;
     }
 
-    const accel = Math.min(1, dt * 11);
+    const accel = this.hitReactTimer > 0.14 ? Math.min(1, dt * 3.2) : Math.min(1, dt * 11);
     this.vx = THREE.MathUtils.lerp(this.vx, dirX * targetSpeed, accel);
     this.vz = THREE.MathUtils.lerp(this.vz, dirZ * targetSpeed, accel);
 
@@ -433,30 +455,73 @@ export class NPCEntity {
     let nextZ = this.z;
 
     if (stepDist > 0.0005) {
-      // Final wall-slide safety check
+      // Full-body capsule sweep against walls, cars, dumpsters, and fences (never thin center ray alone!)
       _rayOrigin.x = this.x;
-      _rayOrigin.y = this.feetY + 0.8;
+      _rayOrigin.y = this.feetY + 0.96;
       _rayOrigin.z = this.z;
       _rayDir.x = stepX / stepDist;
       _rayDir.y = 0;
       _rayDir.z = stepZ / stepDist;
-      const wallHit = physics.castRay(_rayOrigin, _rayDir, stepDist + 0.42, this.collider, undefined, true);
+      const wallHit = physics.castCapsuleShape(
+        _rayOrigin,
+        _rayDir,
+        0.4,
+        NPC_CAPSULE_RADIUS,
+        stepDist + 0.08,
+        this.collider,
+        undefined,
+        true,
+      );
 
-      if (!wallHit) {
+      if (!wallHit || Math.abs(wallHit.normalY) > 0.55) {
         nextX += stepX;
         nextZ += stepZ;
       } else {
-        // Slide tangentially around obstacle
-        const tx = -_rayDir.z * this.stuckStrafeDir;
-        const tz = _rayDir.x * this.stuckStrafeDir;
-        _rayDir.x = tx;
-        _rayDir.z = tz;
-        const slideHit = physics.castRay(_rayOrigin, _rayDir, stepDist + 0.42, this.collider, undefined, true);
-        if (!slideHit) {
-          nextX += tx * stepDist * 0.85;
-          nextZ += tz * stepDist * 0.85;
-        } else {
-          this.stuckStrafeDir *= -1;
+        // If overlapping at start (TOI ~ 0), push outward slightly along wall normal
+        const nx = wallHit.normalX;
+        const nz = wallHit.normalZ;
+        const nLen = Math.hypot(nx, nz) || 1;
+        const unitNx = nx / nLen;
+        const unitNz = nz / nLen;
+        if (wallHit.timeOfImpact < 0.01) {
+          nextX += unitNx * Math.min(0.08, dt * 1.6);
+          nextZ += unitNz * Math.min(0.08, dt * 1.6);
+        }
+
+        // Project intended displacement onto wall tangent so NPCs slide smoothly around corners/vehicles
+        const dotN = stepX * unitNx + stepZ * unitNz;
+        let slideX = stepX - dotN * unitNx;
+        let slideZ = stepZ - dotN * unitNz;
+        const slideLen = Math.hypot(slideX, slideZ);
+
+        if (slideLen < stepDist * 0.25) {
+          // Near-head-on hit: bias around obstacle in current strafe direction
+          slideX = -unitNz * this.stuckStrafeDir * stepDist * 0.8;
+          slideZ = unitNx * this.stuckStrafeDir * stepDist * 0.8;
+        }
+        const finalSlideLen = Math.hypot(slideX, slideZ);
+        if (finalSlideLen > 0.0005) {
+          _rayDir.x = slideX / finalSlideLen;
+          _rayDir.y = 0;
+          _rayDir.z = slideZ / finalSlideLen;
+          const slideHit = physics.castCapsuleShape(
+            _rayOrigin,
+            _rayDir,
+            0.4,
+            NPC_CAPSULE_RADIUS,
+            finalSlideLen + 0.05,
+            this.collider,
+            undefined,
+            true,
+          );
+          if (!slideHit || Math.abs(slideHit.normalY) > 0.55) {
+            nextX += slideX;
+            nextZ += slideZ;
+          } else {
+            this.stuckStrafeDir *= -1;
+            this.vx *= 0.25;
+            this.vz *= 0.25;
+          }
         }
       }
     }
@@ -465,37 +530,53 @@ export class NPCEntity {
     nextX = THREE.MathUtils.clamp(nextX, -bound, bound);
     nextZ = THREE.MathUtils.clamp(nextZ, -bound, bound);
 
-    // Throttle ground sample raycasts (~12Hz per NPC) to cut WASM crossings cleanly
+    // Continuous ground sampling near player with ballistic gravity on step-offs/ledges
     this.groundRayCooldown -= dt;
-    if (this.groundRayCooldown <= 0) {
-      this.groundRayCooldown = 0.085;
+    if (this.groundRayCooldown <= 0 || this.lastDistToPlayer < 26) {
+      this.groundRayCooldown = this.lastDistToPlayer < 45 ? 0.04 : 0.1;
       _rayOrigin.x = nextX;
       _rayOrigin.y = this.feetY + 1.15;
       _rayOrigin.z = nextZ;
       _rayDir.x = 0;
       _rayDir.y = -1;
       _rayDir.z = 0;
-      const groundHit = physics.castRay(_rayOrigin, _rayDir, 3.8, this.collider, undefined, true);
+      const groundHit = physics.castRay(_rayOrigin, _rayDir, 6.0, this.collider, undefined, true);
       if (groundHit) {
         const sampleY = _rayOrigin.y - groundHit.distance;
-        if (sampleY - this.groundY <= 0.42) {
-          this.groundY = THREE.MathUtils.lerp(this.groundY, sampleY, Math.min(1, dt * 16));
+        const deltaUp = sampleY - this.groundY;
+        if (deltaUp <= 0.36) {
+          this.groundY = sampleY;
         } else {
-          // Blocked by too tall ledge — keep horizontal pos
+          // Blocked by tall obstacle ledge — keep previous horizontal coordinates
           nextX = this.x;
           nextZ = this.z;
+          this.vx *= 0.2;
+          this.vz *= 0.2;
         }
       }
     }
 
+    const curFeet = this.feetY;
+    if (curFeet > this.groundY + 0.03) {
+      this.vy = Math.max(-28, this.vy - 24 * dt);
+      const nextFeet = Math.max(this.groundY, curFeet + this.vy * dt);
+      if (nextFeet <= this.groundY + 0.005) {
+        this.vy = 0;
+      }
+      this.y = nextFeet + NPC_BOTTOM_OFFSET;
+    } else {
+      this.vy = 0;
+      const smoothY = curFeet + (this.groundY - curFeet) * Math.min(1, dt * 22);
+      this.y = smoothY + NPC_BOTTOM_OFFSET;
+    }
+
     this.x = nextX;
     this.z = nextZ;
-    this.y = this.groundY + NPC_BOTTOM_OFFSET;
 
     const horizSpeed = Math.hypot(this.vx, this.vz);
     if (horizSpeed > 0.25) {
       const targetYaw = Math.atan2(-this.vx, -this.vz);
-      this.yaw = lerpAngle(this.yaw, targetYaw, dt * 9);
+      this.yaw = lerpAngle(this.yaw, targetYaw, 1 - Math.exp(-8.5 * dt));
     }
 
     // Track stuck progress over 1s windows
@@ -518,9 +599,90 @@ export class NPCEntity {
       this.lastCheckZ = this.z;
     }
 
+    this.body.setTranslation({ x: this.x, y: this.y, z: this.z }, true);
     this.body.setNextKinematicTranslation({ x: this.x, y: this.y, z: this.z });
     this.syncVisualPosition();
     return { horizSpeed, stuck };
+  }
+
+  /**
+   * Resolves knockback momentum, mutual shoulder nudges, and gravity for idle/reacting NPCs.
+   */
+  public stepIdleSettle(dt: number, physics: PhysicsWorld): void {
+    const damp = Math.exp(-8.5 * dt);
+    this.vx *= damp;
+    this.vz *= damp;
+    const sp = Math.hypot(this.vx, this.vz);
+    if (sp > 0.08) {
+      this.displaceSafe(this.vx * dt, this.vz * dt, physics);
+    } else {
+      this.vx = 0;
+      this.vz = 0;
+    }
+
+    if (this.feetY > this.groundY + 0.03) {
+      this.vy = Math.max(-28, this.vy - 24 * dt);
+      const nextFeet = Math.max(this.groundY, this.feetY + this.vy * dt);
+      if (nextFeet <= this.groundY + 0.005) this.vy = 0;
+      this.y = nextFeet + NPC_BOTTOM_OFFSET;
+      this.body.setTranslation({ x: this.x, y: this.y, z: this.z }, true);
+      this.body.setNextKinematicTranslation({ x: this.x, y: this.y, z: this.z });
+    }
+    this.syncVisualPosition();
+  }
+
+  /**
+   * Moves an NPC safely along (dx, dz) while respecting static walls and ground boundaries.
+   */
+  public displaceSafe(dx: number, dz: number, physics: PhysicsWorld): void {
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.0005) return;
+    _rayOrigin.x = this.x;
+    _rayOrigin.y = this.feetY + 0.96;
+    _rayOrigin.z = this.z;
+    _rayDir.x = dx / dist;
+    _rayDir.y = 0;
+    _rayDir.z = dz / dist;
+    const hit = physics.castCapsuleShape(
+      _rayOrigin,
+      _rayDir,
+      0.4,
+      NPC_CAPSULE_RADIUS,
+      dist + 0.04,
+      this.collider,
+      undefined,
+      true,
+    );
+    let moveX = dx;
+    let moveZ = dz;
+    if (hit && Math.abs(hit.normalY) <= 0.55) {
+      const safeDist = Math.max(0, hit.timeOfImpact - 0.02);
+      moveX = _rayDir.x * safeDist;
+      moveZ = _rayDir.z * safeDist;
+    }
+    const bound = WORLD_HALF_EXTENT - 6;
+    this.x = THREE.MathUtils.clamp(this.x + moveX, -bound, bound);
+    this.z = THREE.MathUtils.clamp(this.z + moveZ, -bound, bound);
+    _rayOrigin.x = this.x;
+    _rayOrigin.y = this.feetY + 1.15;
+    _rayOrigin.z = this.z;
+    _rayDir.x = 0;
+    _rayDir.y = -1;
+    _rayDir.z = 0;
+    const gHit = physics.castRay(_rayOrigin, _rayDir, 6.0, this.collider, undefined, true);
+    if (gHit) {
+      const sampleY = _rayOrigin.y - gHit.distance;
+      if (sampleY - this.groundY <= 0.4) {
+        this.groundY = sampleY;
+        if (this.feetY < this.groundY) {
+          this.y = this.groundY + NPC_BOTTOM_OFFSET;
+          this.vy = 0;
+        }
+      }
+    }
+    this.body.setTranslation({ x: this.x, y: this.y, z: this.z }, true);
+    this.body.setNextKinematicTranslation({ x: this.x, y: this.y, z: this.z });
+    this.syncVisualPosition();
   }
 
   private castWhisker(physics: PhysicsWorld, rayY: number, yawAngle: number, dist: number): number | null {
@@ -542,6 +704,7 @@ export class NPCEntity {
   }
 
   public updateVisualLod(distToPlayer: number): void {
+    this.lastDistToPlayer = distToPlayer;
     this.mesh.setDetailLod(distToPlayer);
   }
 
@@ -552,8 +715,85 @@ export class NPCEntity {
     }
     if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     if (this.punchAnimTimer > 0) this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
+    if (this.hitReactTimer > 0) this.hitReactTimer = Math.max(0, this.hitReactTimer - dt);
 
     const m = this.mesh;
+
+    // Drive skeletal AnimationMixer for core story characters & skeletal rigs cleanly
+    if (m.skeletal) {
+      const sk = m.skeletal;
+      if (this.state === 'RidingVehicle') {
+        sk.setExpression('neutral');
+        sk.playLocomotion('sit', 0.08, 1.0);
+        sk.updateMixer(dt);
+        return;
+      }
+      if (this.state === 'Incapacitated') {
+        sk.setExpression('surprised');
+        sk.playLocomotion('death', 0.1, 1.0);
+        sk.updateMixer(dt);
+        return;
+      }
+      if (this.state === 'Sitting') {
+        sk.setExpression('happy');
+        sk.playLocomotion('sit', 0.16, 1.0);
+        sk.updateMixer(dt);
+        return;
+      }
+      if (this.state === 'Dancing') {
+        sk.setExpression('happy');
+        sk.playLocomotion('dance', 0.16, 1.0);
+        sk.updateMixer(dt);
+        return;
+      }
+      if (this.state === 'WorkingOut') {
+        sk.setExpression('angry');
+        sk.playLocomotion('weights', 0.16, 1.0);
+        sk.updateMixer(dt);
+        return;
+      }
+      if (m.cigaretteSmokeTip) {
+        const pulse = 0.8 + 0.35 * Math.sin(performance.now() * 0.008 + this.idleSeed);
+        m.cigaretteSmokeTip.scale.setScalar(pulse);
+      }
+      if (this.punchAnimTimer > 0.24) {
+        sk.triggerAction('melee_jab', { blendIn: 0.04, blendOut: 0.12 });
+      }
+      if (this.hitReactTimer > 0.28) {
+        sk.setExpression('surprised');
+      }
+      if (horizSpeed > 0.3) {
+        const isRun = horizSpeed > 3.35 || this.state === 'Fleeing' || (this.state === 'Combat' && horizSpeed > 2.8);
+        sk.setExpression(this.state === 'Fleeing' ? 'surprised' : this.state === 'Combat' ? 'angry' : 'neutral');
+        const clip: SkeletalClipName = isRun ? 'run_fwd' : this.walkClipVariant;
+        const nominal = CLIP_NOMINAL_SPEEDS[clip] ?? (isRun ? 5.35 : 2.35);
+        const ts = THREE.MathUtils.clamp(horizSpeed / nominal, 0.55, 1.45);
+        sk.playLocomotion(clip, 0.16, ts);
+      } else {
+        const idleClip: SkeletalClipName =
+          this.spec.specialId === 'sajjad'
+            ? 'npc_sajjad_flex'
+            : this.spec.specialId === 'amir'
+              ? 'npc_amir_idle'
+              : this.spec.specialId === 'mersad'
+                ? 'npc_mersad_idle'
+                : this.idleClipVariant;
+        sk.setExpression(this.state === 'Reacting' ? 'confused' : this.state === 'Talking' ? 'happy' : 'neutral');
+        sk.playLocomotion(idleClip, 0.22, 1.0);
+      }
+      if (this.lastDistToPlayer < 26) {
+        sk.updateMixer(dt);
+        this.mixerAccumDt = 0;
+      } else {
+        this.mixerAccumDt += dt;
+        const interval = this.lastDistToPlayer < 48 ? 0.05 : 0.12;
+        if (this.mixerAccumDt >= interval) {
+          sk.updateMixer(Math.min(0.18, this.mixerAccumDt));
+          this.mixerAccumDt = 0;
+        }
+      }
+      return;
+    }
 
     if (this.state === 'RidingVehicle') {
       m.setExpression('neutral');

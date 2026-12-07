@@ -12,7 +12,7 @@ import { MissionManager } from '../missions/MissionManager.ts';
 import type { MissionDecisionPrompt, MissionDialogueLine } from '../missions/MissionTypes.ts';
 import { MissionUI } from '../missions/MissionUI.ts';
 import { CinematicUI } from '../missions/CinematicUI.ts';
-import { PhysicsWorld } from '../physics/PhysicsWorld.ts';
+import { PHYSICS_FIXED_DT, PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import { PlayerController } from '../player/PlayerController.ts';
 import { CrimeWantedSystem } from '../sandbox/CrimeWantedSystem.ts';
 import { CompanionHUD } from '../ui/CompanionHUD.ts';
@@ -25,6 +25,7 @@ import type { InteriorNpcRuntime } from '../interiors/InteriorManager.ts';
 import { TrafficManager } from '../vehicles/TrafficManager.ts';
 import { VehicleManager } from '../vehicles/VehicleManager.ts';
 import { InteriorManager } from '../interiors/InteriorManager.ts';
+import { ActivityMinigame } from '../interiors/ActivityMinigame.ts';
 import { getBuildingDef, INTERIOR_ORIGIN, SHOP_ITEMS } from '../interiors/InteriorCatalog.ts';
 import type { InteriorId, InventoryItemId, MenuItemId } from '../interiors/InteriorTypes.ts';
 import { ShopModalUI, type ApartmentActionKind } from '../ui/ShopModalUI.ts';
@@ -33,6 +34,11 @@ import { createSkyDomeController, type SkyDomeController } from '../world/SkyDom
 import { TextureFactory, type WorldTextures } from '../world/TextureFactory.ts';
 import { TimeOfDaySystem } from '../world/TimeOfDaySystem.ts';
 import { getDistrictKindAt } from '../world/WorldMapData.ts';
+import { WeaponManager } from '../weapons/WeaponManager.ts';
+import { WEAPON_ORDER, type WeaponId } from '../weapons/WeaponTypes.ts';
+import { WeaponWheelUI } from '../weapons/WeaponWheelUI.ts';
+import { WorldMapModalUI } from '../ui/WorldMapModalUI.ts';
+import { FullscreenManager } from './FullscreenManager.ts';
 import { InputManager } from './InputManager.ts';
 import { SaveSystem } from './SaveSystem.ts';
 import { SettingsManager } from './Settings.ts';
@@ -44,6 +50,7 @@ export class Game {
   private sunLight: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private skyDome!: SkyDomeController;
+  private envTex: THREE.CanvasTexture | null = null;
   private sunOffset = new THREE.Vector3(65, 92, 42);
   private timeOfDay = new TimeOfDaySystem();
 
@@ -74,6 +81,11 @@ export class Game {
   private characterShowcase!: CharacterShowcase;
   private interiorManager!: InteriorManager;
   private shopModalUI!: ShopModalUI;
+  private fullscreenManager!: FullscreenManager;
+  private weaponManager!: WeaponManager;
+  private weaponWheelUI!: WeaponWheelUI;
+  private worldMapUI!: WorldMapModalUI;
+  private activityMinigame!: ActivityMinigame;
 
   private activeDialogueNpc: NPCEntity | null = null;
   private activeInteriorDialogueNpc: InteriorNpcRuntime | null = null;
@@ -89,6 +101,7 @@ export class Game {
   private disposed = false;
   private rafId = 0;
   private lastTimeMs = 0;
+  private physicsAccum = 0;
   private fps = 60;
   private lastFrameMs = 16.7;
   private frameCounter = 0;
@@ -114,7 +127,7 @@ export class Game {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
@@ -177,7 +190,14 @@ export class Game {
       this.companionManager.notifyPlayerAction('wanted', stars);
     };
 
-    onProgress(92, 'Spawning Character, Camera, HUD & Touch Controls...');
+    onProgress(92, 'Spawning Character, Weapons, HUD & Touch Controls...');
+    this.input.setKeybinds(this.settingsManager.getKeybinds());
+    this.fullscreenManager = new FullscreenManager(document.documentElement, (fsState) => {
+      this.hud?.setFullscreenState(fsState.active, fsState.supported);
+      this.mobileControls?.setFullscreenState(fsState.active);
+      this.pauseMenu?.syncFullscreenState();
+    });
+
     this.player = new PlayerController(
       this.scene,
       this.physics,
@@ -186,6 +206,7 @@ export class Game {
     );
     this.player.setMoney(this.saveSystem.get().cash);
     this.player.onMoneyChange = (cash) => this.saveSystem.updateCash(cash);
+    this.player.onWastedCompleted = () => this.handlePlayerWastedSequence();
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.cameraController = new ThirdPersonCamera(aspect);
@@ -198,7 +219,118 @@ export class Game {
       () => this.input.queueTalk(),
       () => this.handleInventoryToggle(),
       () => this.handleMuteToggle(),
+      () => this.handleMapToggle(),
+      () => this.handleWeaponWheelToggle(),
+      () => this.handleFullscreenToggle(),
     );
+    const fsInit = this.fullscreenManager.getState();
+    this.hud.setFullscreenState(fsInit.active, fsInit.supported);
+
+    this.weaponManager = new WeaponManager(
+      this.scene,
+      this.saveSystem,
+      this.audio,
+      this.player.character.weaponMount,
+      {
+        onToast: (title, text, sec) => this.showActivityToast(title, text, sec),
+        onHitMarker: (crit) => this.weaponWheelUI?.triggerHitMarker(crit),
+      },
+    );
+    this.weaponWheelUI = new WeaponWheelUI(
+      (weaponId) => {
+        this.weaponManager.selectWeapon(weaponId, this.player.character.weaponMount);
+      },
+      () => {
+        if (!this.isModalOrDialogueOpen()) {
+          this.input.setDialogueOpen(false);
+          this.hud.setDialogueOpen(false);
+        }
+      },
+    );
+    this.worldMapUI = new WorldMapModalUI(blueprint, () => {
+      if (!this.isModalOrDialogueOpen()) {
+        this.input.setDialogueOpen(false);
+        this.hud.setDialogueOpen(false);
+      }
+    });
+    this.activityMinigame = new ActivityMinigame({
+      onRepScored: (isPerfect, streak, reps, _target, kind) => {
+        if (kind === 'dance') {
+          this.player.setActivityAnimation('dance', 1.4);
+          this.player.heal(isPerfect ? 4 : 2, 35);
+          this.audio.playConsumeItem();
+          const save = this.saveSystem.get();
+          save.activityProgress.clubVisits += 1;
+          this.saveSystem.save();
+          this.missionManager.handleInteriorActivity('dance');
+        } else {
+          this.player.setActivityAnimation(kind, 1.4);
+          this.player.heal(isPerfect ? 5 : 3, 30);
+          if (kind === 'bag') this.audio.playPunchHit();
+          else this.audio.playWorkoutRep();
+          this.saveSystem.recordWorkoutRep();
+          this.missionManager.handleInteriorActivity('workout');
+          if (streak >= 3 && isPerfect) {
+            this.audio.playMissionComplete();
+          }
+        }
+        void reps;
+      },
+      onComplete: (summary) => {
+        const save = this.saveSystem.get();
+        if (summary.mode === 'dance') {
+          if (
+            save.completedMissions.includes('m7_two_doors_down') &&
+            this.saveSystem.completeSideActivity('side_mersad_viplist')
+          ) {
+            this.player.addMoney(350);
+            this.audio.playMissionComplete();
+            this.showActivityToast(
+              'VIP GUEST LIST',
+              'Mersad cleared the Mirage VIP payout (+$350 Promoter Bonus)!',
+              3.6,
+            );
+          } else if (summary.completedFullSet) {
+            this.player.addMoney(40);
+            this.audio.playCashRegister();
+            this.showActivityToast(
+              'MIRAGE CROWD TIP',
+              `Cleared ${summary.repsScored} beat moves (Best Streak x${summary.maxStreak})! +$40 Tip`,
+              3.2,
+            );
+          } else if (summary.repsScored > 0) {
+            this.showActivityToast('CLUB MIRAGE', `Grooved for ${summary.repsScored} moves on the floor.`, 2.4);
+          }
+        } else {
+          const level = save.activityProgress.fitnessLevel;
+          const totalReps = save.activityProgress.workoutReps;
+          if (
+            this.interiorManager.getActiveInteriorId() === 'iron_temple_gym' &&
+            totalReps >= 3 &&
+            save.completedMissions.includes('m5_heavy_diplomacy') &&
+            this.saveSystem.completeSideActivity('side_sajjad_sparring')
+          ) {
+            this.player.addMoney(250);
+            this.audio.playMissionComplete();
+            this.showActivityToast(
+              'IRON TEMPLE PR',
+              `Sajjad Challenge Complete! Fitness Lv.${level} (+$250 Locker Bounty)`,
+              3.6,
+            );
+          } else if (summary.completedFullSet) {
+            this.player.addMoney(30);
+            this.audio.playMissionComplete();
+            this.showActivityToast(
+              'IRON TEMPLE SET',
+              `Set Complete (${summary.maxStreak}x streak)! Fitness Lv.${level} (+Stamina Perk & +$30)`,
+              3.4,
+            );
+          } else if (summary.repsScored > 0) {
+            this.showActivityToast('WORKOUT SAVED', `Completed ${summary.repsScored} reps • Fitness Lv.${level}`, 2.6);
+          }
+        }
+      },
+    });
     this.shopModalUI = new ShopModalUI({
       onClose: () => {
         if (!this.isModalOrDialogueOpen()) {
@@ -209,6 +341,7 @@ export class Game {
       onBuyItem: (venueId, itemId) => this.handleShopPurchase(venueId, itemId),
       onUseInventoryItem: (itemId) => this.handleConsumeInventoryItem(itemId),
       onApartmentAction: (action) => this.handleApartmentAction(action),
+      getWeaponSnapshot: () => this.weaponManager.getHudSnapshot(this.player.isAiming()),
       getStateSnapshot: () => ({
         cash: this.player.getMoney(),
         health: this.player.getTelemetry().health,
@@ -465,6 +598,7 @@ export class Game {
       },
     );
     this.mobileControls = new MobileControls(this.input);
+    this.mobileControls.setFullscreenState(fsInit.active);
     this.pauseMenu = new PauseMenu(this.settingsManager, {
       onResume: () => this.setPaused(false),
       onOpenShowcase: () => this.openShowcase(0, 'full_body'),
@@ -472,6 +606,8 @@ export class Game {
         this.closeDialogue(false);
         this.cinematicUI.clear();
         this.shopModalUI.close();
+        this.weaponWheelUI.close();
+        this.worldMapUI.close();
         this.missionUI.closeIntro();
         if (this.interiorManager.isInsideInterior()) {
           this.exitInterior(true);
@@ -489,31 +625,49 @@ export class Game {
         this.closeDialogue(false);
         this.cinematicUI.clear();
         this.shopModalUI.close();
+        this.weaponWheelUI.close();
+        this.worldMapUI.close();
         this.missionUI.closeIntro();
         if (this.interiorManager.isInsideInterior()) {
           this.exitInterior(true);
         }
         this.companionManager.dismiss(this.vehicleManager.activeVehicle, this.physics);
         this.missionManager.resetAllProgress();
+        this.weaponManager.resetToDefault(this.player.character.weaponMount);
         this.player.setMoney(0);
         this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
         this.missionUI.showBanner(
           'objective',
           'PROGRESS RESET',
           'New Story State',
-          'Cash & missions cleared cleanly',
+          'Cash, weapons & missions cleared cleanly',
           3.0,
         );
       },
       getMissionSummary: () => this.missionManager.getStorySummary(),
       getConsequenceSummary: () => this.missionManager.getConsequenceLedgerSummary(),
+      getFullscreenState: () => this.fullscreenManager.getState(),
+      onToggleFullscreen: () => this.handleFullscreenToggle(),
       onInteractionSound: () => this.audio.playUiClick(),
+      input: this.input,
     });
 
     this.input.setCallbacks({
       onPauseToggle: () => {
         if (this.characterShowcase.isOpen()) {
           this.characterShowcase.close();
+          return;
+        }
+        if (this.weaponWheelUI.isOpen()) {
+          this.weaponWheelUI.close();
+          return;
+        }
+        if (this.worldMapUI.isOpen()) {
+          this.worldMapUI.close();
+          return;
+        }
+        if (this.activityMinigame.isActive()) {
+          this.activityMinigame.stop(false);
           return;
         }
         if (this.shopModalUI.isOpen()) {
@@ -558,18 +712,41 @@ export class Game {
     this.skyDome = createSkyDomeController(this.sunOffset);
     this.scene.add(this.skyDome.mesh);
 
+    // Lightweight equirectangular sky-ground reflection map so metallic/glass materials catch real sky light
+    const envCanvas = document.createElement('canvas');
+    envCanvas.width = 64;
+    envCanvas.height = 32;
+    const eCtx = envCanvas.getContext('2d');
+    if (eCtx) {
+      const grad = eCtx.createLinearGradient(0, 0, 0, 32);
+      grad.addColorStop(0.0, '#447fc2');
+      grad.addColorStop(0.44, '#9dc6e8');
+      grad.addColorStop(0.5, '#f2d9b8');
+      grad.addColorStop(0.56, '#6f6558');
+      grad.addColorStop(1.0, '#302d28');
+      eCtx.fillStyle = grad;
+      eCtx.fillRect(0, 0, 64, 32);
+      const tex = new THREE.CanvasTexture(envCanvas);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      this.envTex = tex;
+      this.scene.environment = tex;
+      this.scene.environmentIntensity = 0.44;
+    }
+
     this.hemiLight = new THREE.HemisphereLight(0x9bc4e8, 0x7d654b, 0.78);
     this.scene.add(this.hemiLight);
 
     const cam = this.sunLight.shadow.camera;
-    cam.left = -22;
-    cam.right = 22;
-    cam.top = 22;
-    cam.bottom = -22;
+    cam.left = -28;
+    cam.right = 28;
+    cam.top = 28;
+    cam.bottom = -28;
     cam.near = 12;
-    cam.far = 195;
+    cam.far = 205;
     this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.normalBias = 0.025;
 
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
@@ -645,7 +822,10 @@ export class Game {
     this.paused = paused;
     if (paused) {
       if (this.activeDialogueNpc || this.activeInteriorDialogueNpc) this.closeDialogue();
+      this.activityMinigame?.stop(false);
       this.shopModalUI?.close();
+      this.weaponWheelUI?.close();
+      this.worldMapUI?.close();
     }
     this.input.setPaused(paused);
     this.audio.setPaused(paused);
@@ -655,10 +835,13 @@ export class Game {
   }
 
   private handleResize = (): void => {
-    const w = window.visualViewport ? Math.round(window.visualViewport.width) : window.innerWidth;
+    const w = Math.max(
+      1,
+      window.visualViewport ? Math.round(window.visualViewport.width) : document.documentElement.clientWidth || window.innerWidth,
+    );
     const h = Math.max(
       1,
-      window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight,
+      window.visualViewport ? Math.round(window.visualViewport.height) : document.documentElement.clientHeight || window.innerHeight,
     );
     this.renderer.setSize(w, h, false);
     this.cameraController?.setAspect(w / h);
@@ -749,8 +932,76 @@ export class Game {
       Boolean(this.activeDecisionPrompt) ||
       this.missionUI.isIntroOpen() ||
       this.shopModalUI.isOpen() ||
+      this.weaponWheelUI.isOpen() ||
+      this.worldMapUI.isOpen() ||
       this.cinematicUI.isActive()
     );
+  }
+
+  private handleWeaponWheelToggle(): void {
+    if (this.paused || this.characterShowcase.isOpen() || this.player.isInVehicle()) return;
+    if (this.weaponWheelUI.isOpen()) {
+      this.weaponWheelUI.close();
+      return;
+    }
+    if (this.isModalOrDialogueOpen()) return;
+    this.input.setDialogueOpen(true);
+    this.hud.setDialogueOpen(true);
+    this.hud.setActivityPrompt(null);
+    this.hud.setTalkPrompt(null);
+    this.missionUI.setMissionPrompt(null);
+    this.mobileControls.setCanTalk(false);
+    this.weaponWheelUI.open(this.weaponManager.getHudSnapshot(false));
+    this.audio.playUiClick();
+  }
+
+  private handleMapToggle(): void {
+    if (this.paused || this.characterShowcase.isOpen()) return;
+    if (this.worldMapUI.isOpen()) {
+      this.worldMapUI.close();
+      return;
+    }
+    if (this.isModalOrDialogueOpen()) return;
+    this.input.setDialogueOpen(true);
+    this.hud.setDialogueOpen(true);
+    this.worldMapUI.open();
+    const p = this.player.getTelemetry();
+    this.worldMapUI.render(
+      p.x,
+      p.z,
+      p.yaw,
+      p.district,
+      this.missionManager.getRadarMarker(p.x, p.z),
+      this.weaponManager.getPickups(),
+    );
+    this.audio.playUiClick();
+  }
+
+  private handleFullscreenToggle(): void {
+    void this.fullscreenManager.toggle().then((fsState) => {
+      this.audio.playUiClick();
+      if (!fsState.supported) {
+        this.showActivityToast('DISPLAY', fsState.note, 3.0);
+      }
+    });
+  }
+
+  private handlePlayerWastedSequence(): void {
+    this.closeDialogue(false);
+    this.shopModalUI.close();
+    this.weaponWheelUI.close();
+    this.worldMapUI.close();
+    this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
+    this.companionManager.dismiss(this.vehicleManager.activeVehicle, this.physics);
+    if (this.vehicleManager.activeVehicle) {
+      this.vehicleManager.exitActiveVehicle();
+      this.mobileControls.setDrivingMode(false);
+    }
+    this.missionManager.handlePlayerWasted();
+    this.player.respawn();
+    this.cameraController.reset(this.player.getTelemetry().yaw, 0.26);
+    this.hud.flashTransition(280);
+    this.showActivityToast('HOSPITAL RECOVERY', 'Wasted — treated & discharged at Sunview Park.', 3.4);
   }
 
   private handleSkipCutscene(): void {
@@ -840,6 +1091,7 @@ export class Game {
 
   private enterInterior(id: InteriorId): void {
     if (this.player.isInVehicle()) return;
+    this.activityMinigame?.stop(false);
     this.closeDialogue(false);
     this.shopModalUI.close();
     this.companionManager.suspendForInterior();
@@ -954,6 +1206,12 @@ export class Game {
     if (item.oneTimeCollectible && save.ownedCollectibles.includes(item.id)) {
       return { ok: false, message: `${item.name} is already owned.` };
     }
+    if (item.grantWeaponId === 'bat' && this.weaponManager.hasWeapon('bat')) {
+      return { ok: false, message: `${item.name} is already in your arsenal.` };
+    }
+    if (item.grantAmmoWeaponId && !this.weaponManager.hasWeapon(item.grantAmmoWeaponId)) {
+      return { ok: false, message: `Own the weapon before buying extra ${item.name}.` };
+    }
     if (
       item.storableInventoryId &&
       !item.oneTimeCollectible &&
@@ -967,6 +1225,33 @@ export class Game {
 
     this.player.addMoney(-item.price);
     save.activityProgress.itemsPurchased += 1;
+
+    if (item.grantWeaponId) {
+      const had = this.weaponManager.hasWeapon(item.grantWeaponId);
+      this.weaponManager.grantWeapon(
+        item.grantWeaponId,
+        item.grantAmmoAmount ?? 0,
+        this.player.character.weaponMount,
+        true,
+      );
+      this.audio.playCashRegister();
+      const msg = had
+        ? `Restocked ${item.name} Ammo (-$${item.price})!`
+        : `Purchased & Equipped ${item.name} (-$${item.price})! Press Tab for Wheel.`;
+      this.showActivityToast('24/7 GEAR', msg, 3.2);
+      return { ok: true, message: msg };
+    }
+
+    if (item.grantAmmoWeaponId && item.grantAmmoAmount) {
+      const added = this.weaponManager.addAmmo(item.grantAmmoWeaponId, item.grantAmmoAmount);
+      if (!added) {
+        this.player.addMoney(item.price);
+        return { ok: false, message: 'Reserve ammo already at maximum capacity!' };
+      }
+      this.audio.playCashRegister();
+      this.showActivityToast('AMMO STOCKED', `Bought ${item.name} (-$${item.price})!`, 2.8);
+      return { ok: true, message: `Stocked ${item.name} (-$${item.price})!` };
+    }
 
     if (item.oneTimeCollectible) {
       this.saveSystem.addCollectible(item.id);
@@ -1234,26 +1519,17 @@ export class Game {
       }
       this.audio.playUiClick();
     } else if (ia.kind === 'dance') {
-      const save = this.saveSystem.get();
-      save.activityProgress.clubVisits += 1;
-      this.saveSystem.save();
-      this.player.heal(0, 45);
-      this.player.setActivityAnimation('dance', 0);
-      this.audio.playConsumeItem();
+      const pCur = this.player.getPosition();
       this.missionManager.handleInteriorActivity('dance');
-      if (
-        save.completedMissions.includes('m7_two_doors_down') &&
-        this.saveSystem.completeSideActivity('side_mersad_viplist')
-      ) {
-        this.player.addMoney(350);
-        this.showActivityToast(
-          'VIP GUEST LIST',
-          'Mersad squared away the Mirage VIP payout (+$350 Promoter Bonus)!',
-          3.4,
-        );
-      } else {
-        this.showActivityToast('CLUB MIRAGE', 'Grooving on the Mirage Dance Floor! Move to stop.', 2.8);
-      }
+      this.activityMinigame.start({
+        mode: 'dance',
+        kind: 'dance',
+        anchorX: pCur.x,
+        anchorZ: pCur.z,
+        targetReps: 5,
+      });
+      this.player.setActivityAnimation('dance', 1.4);
+      this.audio.playUiClick();
     } else if (ia.kind === 'workout_weights') {
       this.handleWorkoutActivity('weights');
     } else if (ia.kind === 'workout_bag') {
@@ -1279,33 +1555,21 @@ export class Game {
   }
 
   private handleWorkoutActivity(kind: 'weights' | 'bag' | 'pullup'): void {
-    this.player.setActivityAnimation(kind, 2.4);
-    this.player.heal(3, 30);
-    if (kind === 'bag') {
-      this.audio.playPunchHit();
-    } else {
-      this.audio.playWorkoutRep();
-    }
-    const level = this.saveSystem.recordWorkoutRep();
-    const save = this.saveSystem.get();
-    const reps = save.activityProgress.workoutReps;
-    this.missionManager.handleInteriorActivity('workout');
-    if (
-      this.interiorManager.getActiveInteriorId() === 'iron_temple_gym' &&
-      reps >= 3 &&
-      save.completedMissions.includes('m5_heavy_diplomacy') &&
-      this.saveSystem.completeSideActivity('side_sajjad_sparring')
-    ) {
-      this.player.addMoney(250);
-      this.audio.playMissionComplete();
-      this.showActivityToast(
-        'IRON TEMPLE PR',
-        `Sajjad Challenge Complete! Reps: ${reps} • Fitness Lv.${level} (+$250 Bounty)`,
-        3.4,
-      );
+    if (this.activityMinigame.isActive()) {
+      this.activityMinigame.tryHit();
       return;
     }
-    this.showActivityToast('GYM WORKOUT', `Set completed! Reps: ${reps} • Fitness Lv.${level}`, 2.8);
+    const pCur = this.player.getPosition();
+    this.missionManager.handleInteriorActivity('workout');
+    this.activityMinigame.start({
+      mode: 'gym',
+      kind,
+      anchorX: pCur.x,
+      anchorZ: pCur.z,
+      targetReps: 5,
+    });
+    this.player.setActivityAnimation(kind, 1.4);
+    this.audio.playUiClick();
   }
 
   private showNextScriptedDialogue(): void {
@@ -1538,53 +1802,12 @@ export class Game {
     }
   }
 
-  private handleMeleeAttack(): void {
-    if (this.player.isInVehicle() || this.isModalOrDialogueOpen()) {
-      return;
-    }
-    if (this.interiorManager.isInsideInterior()) {
-      const pInt = this.player.getTelemetry();
-      const act = this.interiorManager.findNearbyAction(pInt.x, pInt.y, pInt.z, false);
-      if (act?.interactable?.kind === 'workout_bag') {
-        this.handleWorkoutActivity('bag');
-      } else {
-        this.player.tryStartPunch();
-      }
-      return;
-    }
-    if (!this.player.tryStartPunch()) return;
-
-    const p = this.player.getTelemetry();
-    const fwd = this.player.getForwardVector();
-    const hitNpc = this.npcManager.findPunchTargets(p.x, p.y + 0.9, p.z, fwd.x, fwd.z, 2.55);
-    if (!hitNpc) return;
-
-    const outcome = hitNpc.takeDamage(34, p.x, p.z, true);
-    this.audio.playPunchHit();
-    if (!hitNpc.spec.isMissionHostile) {
-      this.npcManager.notifyViolenceAt(hitNpc.x, hitNpc.z, true, 20);
-      this.companionManager.notifyPlayerAction('punch', this.crimeSystem.wantedLevel);
-    }
-
-    if (outcome.knockedOut) {
-      this.player.addMoney(25 + Math.floor(Math.random() * 40));
-    }
-
-    if (!hitNpc.spec.isMissionHostile) {
-      const crime = hitNpc.spec.role === 'police' ? 'cop_assault' : 'assault';
-      const stars = this.crimeSystem.reportCrime(crime, this.audio);
-      if (stars > 0) {
-        this.companionManager.notifyPlayerAction('wanted', stars);
-      }
-    }
-  }
-
   private loop = (nowMs: number): void => {
     if (this.disposed) return;
 
     const rawDt = (nowMs - this.lastTimeMs) / 1000;
     this.lastTimeMs = nowMs;
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.1);
 
     this.frameCounter++;
     this.fpsTimer += rawDt;
@@ -1595,6 +1818,10 @@ export class Game {
     }
 
     const settings = this.settingsManager.get();
+
+    if (this.input.consumeFullscreenToggle()) {
+      this.handleFullscreenToggle();
+    }
 
     if (this.characterShowcase.isOpen()) {
       this.characterShowcase.update(dt);
@@ -1617,18 +1844,76 @@ export class Game {
           this.scene.fog as THREE.FogExp2,
           this.skyDome,
         );
+        const snapTod = this.timeOfDay.getSnapshot();
+        this.scene.environmentIntensity = THREE.MathUtils.lerp(0.44, 0.28, snapTod.nightFactor);
+      } else {
+        this.scene.environmentIntensity = 0.2;
+      }
+      if (this.input.consumeWeaponWheel()) {
+        this.handleWeaponWheelToggle();
+      }
+      if (this.input.consumeMapToggle()) {
+        this.handleMapToggle();
       }
       if (this.input.consumeInventoryToggle()) {
         this.handleInventoryToggle();
       }
+      if (this.input.consumeWalkToggle()) {
+        const walking = this.player.toggleWalkMode();
+        this.showActivityToast('GAIT', walking ? 'Slow Walk Mode ON (Alt)' : 'Jog Mode ON', 1.8);
+      }
       if (this.input.consumeTalk()) {
-        this.handleTalkInteraction();
+        if (this.activityMinigame.isActive()) {
+          this.activityMinigame.tryHit();
+        } else {
+          this.handleTalkInteraction();
+        }
       }
       if (this.input.consumeCompanionToggle()) {
         this.handleCompanionToggle();
       }
-      if (this.input.consumeAttack()) {
-        this.handleMeleeAttack();
+
+      const weaponSlotIdx = this.input.consumeWeaponSlot();
+      if (weaponSlotIdx !== null && weaponSlotIdx >= 0 && weaponSlotIdx < WEAPON_ORDER.length) {
+        if (!this.isModalOrDialogueOpen()) {
+          this.weaponManager.selectWeapon(WEAPON_ORDER[weaponSlotIdx], this.player.character.weaponMount);
+        }
+      }
+      const weaponCycle = this.input.consumeWeaponCycleDelta();
+      if (weaponCycle !== 0 && !this.isModalOrDialogueOpen()) {
+        this.weaponManager.cycleWeapon(
+          this.player.character.weaponMount,
+          weaponCycle > 0 ? 1 : -1,
+        );
+      }
+      if (this.input.consumeReload() && !this.isModalOrDialogueOpen() && !insideInterior) {
+        this.weaponManager.startReload(this.player);
+      }
+
+      const dialogueActiveBeforeCombat = this.isModalOrDialogueOpen();
+      const singleAttack = this.input.consumeAttack();
+      const autoFire =
+        this.weaponManager.getEquippedGunKind() === 'smg' && this.input.isFiringHeld();
+      if ((singleAttack || autoFire) && !dialogueActiveBeforeCombat) {
+        const pCombat = this.player.getTelemetry();
+        const actCombat = insideInterior
+          ? this.interiorManager.findNearbyAction(pCombat.x, pCombat.y, pCombat.z, false)
+          : null;
+        this.weaponManager.tryAttackOrFire({
+          player: this.player,
+          camera: this.cameraController.camera,
+          physics: this.physics,
+          npcManager: this.npcManager,
+          vehicleManager: this.vehicleManager,
+          companionManager: this.companionManager,
+          crimeSystem: this.crimeSystem,
+          insideInterior,
+          interiorBagAction:
+            actCombat?.interactable?.kind === 'workout_bag'
+              ? () => this.handleWorkoutActivity('bag')
+              : undefined,
+          fitnessLevel: this.saveSystem.get().activityProgress.fitnessLevel,
+        });
       }
       if (this.input.consumeInteract()) {
         if (!insideInterior && !this.isModalOrDialogueOpen()) {
@@ -1636,36 +1921,166 @@ export class Game {
         }
       }
 
+      this.weaponManager.update(dt, this.player, insideInterior);
+      const pLoopPos = this.player.getPosition();
+      this.activityMinigame.update(dt, pLoopPos.x, pLoopPos.z);
+      if (this.activityMinigame.isActive() && this.input.consumeJump()) {
+        this.activityMinigame.tryHit();
+      }
+
       const activeVehicle = this.vehicleManager.activeVehicle;
       const lookDelta = this.input.consumeLookDelta();
       const zoomDelta = this.input.consumeZoomDelta();
       const dialogueActive = this.isModalOrDialogueOpen();
+      const isAiming = !dialogueActive && !activeVehicle && !insideInterior && this.input.isAiming();
+      this.player.setAiming(isAiming, this.weaponManager.getEquippedGunKind());
       const cinematicFrame = this.computeCinematicCameraFrame();
       this.cinematicUI.setLetterboxOnly(
         !this.cinematicUI.isActive() &&
           (this.scriptedDialogueQueue.length > 0 || Boolean(this.activeDecisionPrompt)),
       );
 
-      if (activeVehicle) {
-        const drivingInput = dialogueActive
+      const timeSnapNow = this.timeOfDay.getSnapshot();
+      const moveAxes = dialogueActive ? { forward: 0, right: 0, sprint: false } : this.input.getAxes();
+      const drivingInput =
+        activeVehicle && dialogueActive
           ? { throttle: 0, brake: 1, steer: 0, handbrake: false, boost: false }
           : this.input.getDrivingInput();
-        const outcome = this.vehicleManager.updateActiveVehicle(
-          dt,
-          drivingInput,
-          this.player.collider.handle,
-        );
-        if (outcome && outcome.impactSpeed > 2.2) {
-          this.vehicleAudio.playCollision(outcome.impactSpeed);
+      const fitnessLevel = this.saveSystem.get().activityProgress.fitnessLevel;
+      const staminaDrainScale = Math.max(0.55, 1.0 - Math.max(0, fitnessLevel - 1) * 0.06);
+
+      // Fixed-timestep physics accumulator (60 Hz deterministic simulation + frame interpolation)
+      this.physicsAccum += dt;
+      let physicsSteps = 0;
+      let jumpEdgeUsed = false;
+      let maxVehicleImpact = 0;
+      const npcEventsAccum = {
+        playerHitDamage: 0,
+        playerHitByCop: false,
+        attackerX: undefined as number | undefined,
+        attackerZ: undefined as number | undefined,
+      };
+
+      while (this.physicsAccum >= PHYSICS_FIXED_DT && physicsSteps < 6) {
+        const stepDt = PHYSICS_FIXED_DT;
+        this.physicsAccum -= stepDt;
+        physicsSteps++;
+
+        const stepJump =
+          !dialogueActive && !activeVehicle && !jumpEdgeUsed
+            ? ((jumpEdgeUsed = true), this.input.consumeJump())
+            : false;
+
+        if (activeVehicle) {
+          const outcome = this.vehicleManager.updateActiveVehicle(
+            stepDt,
+            drivingInput,
+            this.player.collider.handle,
+          );
+          if (outcome && outcome.impactSpeed > maxVehicleImpact) {
+            maxVehicleImpact = outcome.impactSpeed;
+          }
+          this.player.syncInsideVehicle(
+            activeVehicle.x,
+            activeVehicle.y,
+            activeVehicle.z,
+            activeVehicle.yaw,
+          );
+        } else {
+          this.vehicleManager.settleIdleVehicles(stepDt, this.player.collider.handle);
+          if (!dialogueActive) {
+            this.player.stepPhysics(
+              stepDt,
+              moveAxes,
+              stepJump,
+              this.cameraController.getYaw(),
+              staminaDrainScale,
+            );
+          }
         }
 
-        this.player.syncInsideVehicle(
-          activeVehicle.x,
-          activeVehicle.y,
-          activeVehicle.z,
-          activeVehicle.yaw,
-        );
+        if (!insideInterior) {
+          const pStep = this.player.getPosition();
+          const pTeleStep = this.player.getTelemetry();
 
+          this.trafficManager.update(
+            stepDt,
+            { x: pStep.x, y: pStep.y, z: pStep.z },
+            Boolean(activeVehicle),
+            this.player.collider.handle,
+            timeSnapNow.phase,
+            (pushVx, pushVz, impactSpeed, depenX, depenZ) => {
+              if (!dialogueActive && !activeVehicle) {
+                this.player.applySoftSeparation(depenX, depenZ);
+                if (impactSpeed > 1.8) {
+                  this.player.applyExternalImpulse(
+                    pushVx,
+                    impactSpeed > 6 ? 3.2 : 1.4,
+                    pushVz,
+                    impactSpeed > 6 ? 0.46 : 0.28,
+                  );
+                  this.player.takeDamage(Math.min(34, Math.max(4, Math.round(impactSpeed * 2.2))));
+                  this.audio.playPunchHit();
+                }
+              }
+            },
+          );
+
+          const stepNpcEv = this.npcManager.update(
+            stepDt,
+            pStep.x,
+            pStep.y,
+            pStep.z,
+            Boolean(activeVehicle),
+            this.activeDialogueNpc?.spec.id ?? this.activeScriptedNpcId ?? null,
+            this.vehicleManager.getAllVehicles(),
+            this.crimeSystem.wantedLevel,
+            timeSnapNow.phase,
+          );
+          if (!activeVehicle && (stepNpcEv.playerPushX || stepNpcEv.playerPushZ)) {
+            this.player.applySoftSeparation(stepNpcEv.playerPushX ?? 0, stepNpcEv.playerPushZ ?? 0);
+          }
+          if (!dialogueActive && stepNpcEv.playerHitDamage > 0 && !activeVehicle) {
+            npcEventsAccum.playerHitDamage += stepNpcEv.playerHitDamage;
+            npcEventsAccum.playerHitByCop = npcEventsAccum.playerHitByCop || stepNpcEv.playerHitByCop;
+            npcEventsAccum.attackerX = stepNpcEv.attackerX;
+            npcEventsAccum.attackerZ = stepNpcEv.attackerZ;
+          }
+
+          this.companionManager.update(
+            stepDt,
+            pStep.x,
+            pStep.y,
+            pStep.z,
+            pTeleStep.yaw,
+            activeVehicle,
+            this.physics,
+            this.npcManager.getAllNPCs(),
+            this.saveSystem.get().relationships,
+          );
+        }
+
+        this.physics.step(stepDt);
+      }
+
+      if (this.physicsAccum >= PHYSICS_FIXED_DT) {
+        this.physicsAccum = PHYSICS_FIXED_DT * 0.5;
+      }
+      const interpAlpha = Math.min(1, Math.max(0, this.physicsAccum / PHYSICS_FIXED_DT));
+
+      if (maxVehicleImpact > 2.2) {
+        this.vehicleAudio.playCollision(maxVehicleImpact);
+      }
+      if (!dialogueActive && npcEventsAccum.playerHitDamage > 0 && !activeVehicle) {
+        this.player.takeDamage(
+          npcEventsAccum.playerHitDamage,
+          npcEventsAccum.attackerX,
+          npcEventsAccum.attackerZ,
+        );
+        this.audio.playPunchHit();
+      }
+
+      if (activeVehicle) {
         this.vehicleAudio.update(
           true,
           false,
@@ -1708,7 +2123,7 @@ export class Game {
         this.mobileControls.setCanTalk(false);
       } else {
         if (!dialogueActive) {
-          this.player.update(dt, this.input, this.cameraController.getYaw());
+          this.player.renderUpdate(dt, interpAlpha);
         } else {
           // Keep idle animation ticking when chatting and face speaking NPC
           const tIdle = this.player.getTelemetry();
@@ -1735,7 +2150,6 @@ export class Game {
             }
           }
         }
-        this.vehicleManager.settleIdleVehicles(dt, this.player.collider.handle);
         this.vehicleAudio.update(false, false, null, 0, 1, 0, false, false);
 
         const p = this.player.getTelemetry();
@@ -1798,7 +2212,12 @@ export class Game {
               ? null
               : this.npcManager.findNearestTalkTarget(p.x, p.y + 0.9, p.z, 3.6);
 
-          if (this.player.isSitting()) {
+          if (this.activityMinigame.isActive()) {
+            this.missionUI.setMissionPrompt(null);
+            this.hud.setTalkPrompt(null);
+            this.hud.setActivityPrompt(null);
+            this.mobileControls.setCanTalk(false);
+          } else if (this.player.isSitting()) {
             this.missionUI.setMissionPrompt(null);
             this.hud.setTalkPrompt(null);
             this.hud.setActivityPrompt('stand up');
@@ -1871,6 +2290,9 @@ export class Game {
           {
             targetPos: this.camTargetTmp,
             mode: 'foot',
+            aiming: isAiming,
+            onFootSpeed: p.speed,
+            sprinting: p.movementState === 'SPRINT',
             interiorMode: insideInterior,
             minFloorY: insideInterior ? INTERIOR_ORIGIN.y + 0.35 : 0.45,
             cinematicFrame,
@@ -1885,11 +2307,9 @@ export class Game {
         }
       }
 
-      const timeSnapNow = this.timeOfDay.getSnapshot();
       const pNow = this.player.getPosition();
       const pTeleNow = this.player.getTelemetry();
 
-      let npcEvents = { playerHitDamage: 0, playerHitByCop: false };
       let wantedState = {
         wantedLevel: this.crimeSystem.wantedLevel,
         evading: this.crimeSystem.isEvading,
@@ -1907,50 +2327,6 @@ export class Game {
         );
       } else {
         this.vehicleManager.updateVisibility(pNow.x, pNow.z);
-        this.trafficManager.update(
-          dt,
-          { x: pNow.x, y: pNow.y, z: pNow.z },
-          Boolean(activeVehicle),
-          this.player.collider.handle,
-          timeSnapNow.phase,
-        );
-
-        npcEvents = this.npcManager.update(
-          dt,
-          pNow.x,
-          pNow.y,
-          pNow.z,
-          Boolean(activeVehicle),
-          this.activeDialogueNpc?.spec.id ?? this.activeScriptedNpcId ?? null,
-          this.vehicleManager.getAllVehicles(),
-          this.crimeSystem.wantedLevel,
-          timeSnapNow.phase,
-        );
-
-        if (!dialogueActive && npcEvents.playerHitDamage > 0 && !activeVehicle) {
-          const wasted = this.player.takeDamage(npcEvents.playerHitDamage);
-          this.audio.playPunchHit();
-          if (wasted) {
-            this.closeDialogue();
-            this.crimeSystem.clearAll(this.vehicleManager, this.npcManager);
-            this.companionManager.dismiss(null, this.physics);
-            this.missionManager.handlePlayerWasted();
-            this.hud.setBarkBanner({ speaker: 'HOSPITAL', text: 'Knocked out — recovered at Sunview Park.' });
-          }
-        }
-
-        this.companionManager.update(
-          dt,
-          pNow.x,
-          pNow.y,
-          pNow.z,
-          pTeleNow.yaw,
-          activeVehicle,
-          this.physics,
-          this.npcManager.getAllNPCs(),
-          this.saveSystem.get().relationships,
-        );
-
         wantedState = dialogueActive
           ? {
               wantedLevel: this.crimeSystem.wantedLevel,
@@ -2020,7 +2396,9 @@ export class Game {
       );
 
       this.companionHUD.update(this.companionManager.getActiveCompanion());
-      if (this.activityToast && this.activityToast.timer > 0) {
+      if (this.activityMinigame.isActive()) {
+        this.hud.setBarkBanner(null);
+      } else if (this.activityToast && this.activityToast.timer > 0) {
         if (!dialogueActive) {
           this.activityToast.timer = Math.max(0, this.activityToast.timer - dt);
         }
@@ -2040,9 +2418,8 @@ export class Game {
       } else {
         this.hud.setBarkBanner(null);
       }
-
-      this.physics.step(dt);
     } else {
+      this.physicsAccum = 0;
       this.vehicleAudio.update(false, true, null, 0, 1, 0, false, false);
     }
 
@@ -2061,6 +2438,24 @@ export class Game {
           exitZ: activeExit ? activeExit.localZ : activeBuildNow.def.roomD * 0.5 - 0.8,
         }
       : null;
+
+    const weaponSnap = this.weaponManager.getHudSnapshot(this.player.isAiming());
+    this.weaponWheelUI.update(
+      dt,
+      weaponSnap,
+      Boolean(activeDriving),
+      this.isModalOrDialogueOpen(),
+    );
+    if (this.worldMapUI.isOpen()) {
+      this.worldMapUI.render(
+        telemetry.x,
+        telemetry.z,
+        telemetry.yaw,
+        telemetry.district,
+        this.missionManager.getRadarMarker(telemetry.x, telemetry.z),
+        this.weaponManager.getPickups(),
+      );
+    }
 
     this.hud.update(
       telemetry,
@@ -2333,6 +2728,13 @@ export class Game {
             open: this.shopModalUI.isOpen(),
             mode: this.shopModalUI.getMode(),
           },
+          weapons: this.weaponManager.getHudSnapshot(this.player.isAiming()),
+          weaponPickups: this.weaponManager.getPickups(),
+          fullscreen: this.fullscreenManager.getState(),
+          worldMapOpen: this.worldMapUI.isOpen(),
+          weaponWheelOpen: this.weaponWheelUI.isOpen(),
+          activityMinigame: this.activityMinigame.getSnapshot(),
+          keybinds: this.settingsManager.getKeybinds(),
           inventory: { ...this.saveSystem.get().inventory },
           ownedCollectibles: [...this.saveSystem.get().ownedCollectibles],
           activityProgress: { ...this.saveSystem.get().activityProgress },
@@ -2401,6 +2803,9 @@ export class Game {
           this.skyDome,
         );
       },
+      grantWeapon: (id: WeaponId, ammo = 36) => {
+        this.weaponManager.grantWeapon(id, ammo, this.player.character.weaponMount, true);
+      },
       teleportPlayer: (x: number, z: number, y = 0.2, yaw?: number) => {
         const active = this.vehicleManager.activeVehicle;
         if (active) {
@@ -2422,6 +2827,8 @@ export class Game {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('pagehide', this.handlePageHide);
     this.input.dispose();
+    this.fullscreenManager?.dispose();
+    this.weaponManager?.dispose();
     this.characterShowcase?.close();
     this.shopModalUI?.dispose();
     this.interiorManager?.dispose();
@@ -2434,6 +2841,7 @@ export class Game {
     this.player?.dispose();
     this.city?.dispose();
     this.textures?.dispose();
+    this.envTex?.dispose();
     this.physics?.dispose();
     this.renderer.dispose();
   }

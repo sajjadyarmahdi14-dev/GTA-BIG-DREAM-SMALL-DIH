@@ -50,6 +50,9 @@ export class CityBuilder {
   private foliageMatA: THREE.MeshStandardMaterial;
   private foliageMatB: THREE.MeshStandardMaterial;
   private lampGlowMat: THREE.MeshStandardMaterial;
+  private lampPoolMat: THREE.MeshBasicMaterial;
+  private lampPoolTex: THREE.CanvasTexture;
+  private storeGlassMat: THREE.MeshStandardMaterial;
   private neonPinkMat: THREE.MeshStandardMaterial;
   private neonCyanMat: THREE.MeshStandardMaterial;
   private neonGoldMat: THREE.MeshStandardMaterial;
@@ -139,6 +142,41 @@ export class CityBuilder {
         roughness: 0.25,
       }),
     );
+    const poolCanvas = document.createElement('canvas');
+    poolCanvas.width = 128;
+    poolCanvas.height = 128;
+    const pCtx = poolCanvas.getContext('2d');
+    if (pCtx) {
+      const grad = pCtx.createRadialGradient(64, 64, 4, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(255, 224, 152, 0.92)');
+      grad.addColorStop(0.42, 'rgba(255, 198, 110, 0.45)');
+      grad.addColorStop(1, 'rgba(255, 180, 90, 0.0)');
+      pCtx.fillStyle = grad;
+      pCtx.fillRect(0, 0, 128, 128);
+    }
+    this.lampPoolTex = new THREE.CanvasTexture(poolCanvas);
+    this.lampPoolTex.colorSpace = THREE.SRGBColorSpace;
+    this.lampPoolMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: this.lampPoolTex,
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        visible: false,
+      }),
+    );
+    this.storeGlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.storefrontFacade,
+        emissiveMap: textures.storefrontEmissive,
+        color: 0xffffff,
+        emissive: 0xffe2a6,
+        emissiveIntensity: 0.12,
+        roughness: 0.16,
+        metalness: 0.28,
+      }),
+    );
     this.neonPinkMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xff80c0,
@@ -194,8 +232,10 @@ export class CityBuilder {
         this.facadeMaterials.stucco,
         this.facadeMaterials.brick,
         this.facadeMaterials.glass,
+        this.storeGlassMat,
       ],
       lampGlowMat: this.lampGlowMat,
+      lampPoolMat: this.lampPoolMat,
       neonMats: [this.neonPinkMat, this.neonCyanMat, this.neonGoldMat],
       signalRedMat: this.signalRedMat,
       signalGreenMat: this.signalGreenMat,
@@ -593,23 +633,67 @@ export class CityBuilder {
 
     const quadSize = 11;
     const quadOffsets = [-15, 15];
+    const lawnCurbMat = this.getTintMat(0xb6ae9c, 0.86);
     for (const qx of quadOffsets) {
       for (const qz of quadOffsets) {
-        this.addStaticBoxVisualAndCollider(`park-turf-${qx}-${qz}`, qx, SIDEWALK_TOP_Y, qz, quadSize, 0.08, quadSize, this.grassMat, 'GRASS');
+        this.addVisualBoxOnly(qx, SIDEWALK_TOP_Y, qz, quadSize + 0.5, 0.1, quadSize + 0.5, lawnCurbMat, false, true);
+        this.addStaticBoxVisualAndCollider(`park-turf-${qx}-${qz}`, qx, SIDEWALK_TOP_Y + 0.03, qz, quadSize, 0.09, quadSize, this.grassMat, 'GRASS');
       }
     }
 
     this.addStaticBoxVisualAndCollider('park-plaza', 0, SIDEWALK_TOP_Y, 0, 17, 0.08, 17, this.plazaMat, 'PLAZA');
     this.blueprint.miniMapRects.push({ x: 0, z: 0, width: 17, depth: 17, kind: 'plaza' });
 
-    this.addStaticBoxVisualAndCollider('fountain-step-1', 0, SIDEWALK_TOP_Y + 0.08, 0, 9.4, 0.34, 9.4, this.concreteMat, 'PLAZA', true);
-    this.addStaticBoxVisualAndCollider('fountain-basin-rim', 0, SIDEWALK_TOP_Y + 0.42, 0, 6.8, 0.45, 6.8, this.concreteMat, 'PLAZA', true);
+    // Sculpted octagonal stone fountain tiers (cylindrical colliders + clean stone bevels)
+    const fountainStep = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(5.1, 5.4, 0.34, 8)), this.concreteMat);
+    fountainStep.position.set(0, SIDEWALK_TOP_Y + 0.08 + 0.17, 0);
+    fountainStep.rotation.y = Math.PI / 8;
+    fountainStep.receiveShadow = true;
+    this.rootGroup.add(fountainStep);
+    this.physics.addStaticCylinder({
+      id: 'fountain-step-1',
+      centerX: 0,
+      centerY: SIDEWALK_TOP_Y + 0.25,
+      centerZ: 0,
+      radius: 5.05,
+      halfHeight: 0.17,
+      surface: 'PLAZA',
+    });
 
-    const waterMesh = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.12, 5.6)), this.waterMat);
+    const basinOuter = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.85, 4.05, 0.46, 8)), lawnCurbMat);
+    basinOuter.position.set(0, SIDEWALK_TOP_Y + 0.42 + 0.23, 0);
+    basinOuter.rotation.y = Math.PI / 8;
+    basinOuter.castShadow = true;
+    basinOuter.receiveShadow = true;
+    this.rootGroup.add(basinOuter);
+    this.physics.addStaticCylinder({
+      id: 'fountain-basin-rim',
+      centerX: 0,
+      centerY: SIDEWALK_TOP_Y + 0.65,
+      centerZ: 0,
+      radius: 3.85,
+      halfHeight: 0.23,
+      surface: 'PLAZA',
+    });
+
+    const waterMesh = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.4, 3.4, 0.12, 8)), this.waterMat);
     waterMesh.position.set(0, SIDEWALK_TOP_Y + 0.85, 0);
+    waterMesh.rotation.y = Math.PI / 8;
     this.rootGroup.add(waterMesh);
 
-    this.addStaticBoxVisualAndCollider('fountain-spire', 0, SIDEWALK_TOP_Y + 0.85, 0, 1.6, 1.35, 1.6, this.concreteMat, 'PLAZA', true);
+    const spirePedestal = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.68, 0.92, 1.38, 8)), this.concreteMat);
+    spirePedestal.position.set(0, SIDEWALK_TOP_Y + 0.85 + 0.69, 0);
+    spirePedestal.castShadow = true;
+    this.rootGroup.add(spirePedestal);
+    this.physics.addStaticCylinder({
+      id: 'fountain-spire',
+      centerX: 0,
+      centerY: SIDEWALK_TOP_Y + 1.54,
+      centerZ: 0,
+      radius: 0.9,
+      halfHeight: 0.69,
+      surface: 'PLAZA',
+    });
     const upperBowl = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.5, 0.9, 0.45, 8)), this.concreteMat);
     upperBowl.position.set(0, SIDEWALK_TOP_Y + 2.4, 0);
     upperBowl.castShadow = true;
@@ -691,6 +775,8 @@ export class CityBuilder {
       this.buildStructuredBuilding({ x: bx + 11, z: bz + 2, w: 16, d: 30, h: 19, facade: 'stucco', roofColor: 0x695d4f, hasParapet: true, hasHvac: true });
       this.placeDumpster(bx, bz - 8, SIDEWALK_TOP_Y);
       this.placeCrateCluster(bx, bz + 7, SIDEWALK_TOP_Y);
+      this.placeTree(bx - 19, bz + 19, SIDEWALK_TOP_Y, 1.05);
+      this.placeTree(bx + 19, bz - 19, SIDEWALK_TOP_Y, 1.0);
       this.blueprint.npcAnchors.push({ x: bx - 20, y: SIDEWALK_TOP_Y, z: bz + 18, district: 'downtown', behavior: 'walk' });
       return;
     }
@@ -701,6 +787,7 @@ export class CityBuilder {
       this.buildStructuredBuilding({ x: bx + 6, z: bz - 13, w: 24, d: 11, h: 8.5, facade: 'stucco', roofColor: 0x7c5a44, hasParapet: true });
       this.placeBillboard(bx + 15, bz + 15, SIDEWALK_TOP_Y, -Math.PI * 0.25);
       this.placeBench(bx + 16, bz + 2, -Math.PI / 2, SIDEWALK_TOP_Y);
+      this.placeTree(bx - 19, bz + 20, SIDEWALK_TOP_Y, 1.0);
       this.blueprint.npcAnchors.push({ x: bx + 18, y: SIDEWALK_TOP_Y, z: bz - 2, district: 'residential', behavior: 'walk' });
       return;
     }
@@ -921,11 +1008,43 @@ export class CityBuilder {
     });
   }
 
+  private scaleBoxUVsForWorldSize(
+    geo: THREE.BufferGeometry,
+    w: number,
+    h: number,
+    d: number,
+    tileW: number,
+    tileH: number,
+  ): void {
+    const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined;
+    const normAttr = geo.attributes.normal as THREE.BufferAttribute | undefined;
+    if (!uvAttr || !normAttr) return;
+
+    const uRepW = Math.max(0.5, w / tileW);
+    const uRepD = Math.max(0.5, d / tileW);
+    const vRepH = Math.max(0.45, h / tileH);
+
+    for (let i = 0; i < uvAttr.count; i++) {
+      const nx = Math.abs(normAttr.getX(i));
+      const ny = Math.abs(normAttr.getY(i));
+      const u = uvAttr.getX(i);
+      const v = uvAttr.getY(i);
+      if (nx > 0.5) {
+        uvAttr.setXY(i, u * uRepD, v * vRepH);
+      } else if (ny > 0.5) {
+        uvAttr.setXY(i, u * uRepW, v * Math.max(0.5, d / tileH));
+      } else {
+        uvAttr.setXY(i, u * uRepW, v * vRepH);
+      }
+    }
+    uvAttr.needsUpdate = true;
+  }
+
   private buildStructuredBuilding(spec: StructuredBuildingSpec): void {
     const baseY = spec.baseY ?? SIDEWALK_TOP_Y;
     const facadeMat = this.facadeMaterials[spec.facade];
 
-    this.addStaticBoxVisualAndCollider(
+    const mesh = this.addStaticBoxVisualAndCollider(
       `bldg-${spec.x}-${spec.z}-${Math.round(baseY)}`,
       spec.x,
       baseY,
@@ -939,6 +1058,15 @@ export class CityBuilder {
       true,
     );
 
+    const tileW = spec.facade === 'glass' ? 15.0 : spec.facade === 'industrial' ? 8.0 : 12.0;
+    const tileH =
+      spec.facade === 'glass'
+        ? 19.2
+        : spec.facade === 'industrial'
+          ? Math.max(7.0, spec.h)
+          : 13.6;
+    this.scaleBoxUVsForWorldSize(mesh.geometry, spec.w, spec.h, spec.d, tileW, tileH);
+
     this.blueprint.miniMapRects.push({
       x: spec.x,
       z: spec.z,
@@ -946,6 +1074,177 @@ export class CityBuilder {
       depth: spec.d,
       kind: 'building',
     });
+
+    // Architectural ground-floor shopfront/lobby bays, glazed panes, pilasters & granite base (replaces blank wall blocks)
+    if (spec.baseY === undefined && spec.h >= 5.2 && spec.facade !== 'industrial') {
+      const podiumH = 2.88;
+      const podiumColor =
+        spec.facade === 'glass' ? 0x3b4550 : spec.facade === 'brick' ? 0x5c4a42 : 0x6c6256;
+      const podiumMat = this.getTintMat(podiumColor, 0.84, spec.facade === 'glass' ? 0.16 : 0.04);
+      const sillMat = this.getTintMat(0x7e776c, 0.86);
+      const trimMat = this.getTintMat(0xc4baa8, 0.78);
+      // Lower granite plinth + main podium body + crisp upper cornice band
+      this.addVisualBoxOnly(
+        spec.x,
+        baseY,
+        spec.z,
+        spec.w + 0.22,
+        0.46,
+        spec.d + 0.22,
+        sillMat,
+        false,
+        true,
+      );
+      this.addVisualBoxOnly(
+        spec.x,
+        baseY + 0.46,
+        spec.z,
+        spec.w + 0.1,
+        podiumH - 0.46,
+        spec.d + 0.1,
+        podiumMat,
+        false,
+        true,
+      );
+      this.addVisualBoxOnly(
+        spec.x,
+        baseY + podiumH,
+        spec.z,
+        spec.w + 0.44,
+        0.28,
+        spec.d + 0.44,
+        trimMat,
+        false,
+        true,
+      );
+
+      // Rhythmic ground-floor window bays & double-door lobby entrances on street-facing spans
+      const populateWallBays = (axis: 'x' | 'z', sign: -1 | 1, span: number, depthHalf: number) => {
+        if (span < 7) return;
+        const bayCount = Math.max(1, Math.min(6, Math.floor((span - 1.6) / 4.2)));
+        const usable = span - 1.8;
+        const bayStep = usable / bayCount;
+        const paneW = Math.min(3.15, bayStep * 0.72);
+        const faceOffset = depthHalf + 0.07;
+
+        for (let i = 0; i < bayCount; i++) {
+          const offset = -usable * 0.5 + bayStep * (i + 0.5);
+          const isCenterEntry = i === Math.floor(bayCount / 2) && span >= 10;
+          const bx = axis === 'x' ? spec.x + offset : spec.x + sign * faceOffset;
+          const bz = axis === 'z' ? spec.z + offset : spec.z + sign * faceOffset;
+          const bw = axis === 'x' ? paneW : 0.12;
+          const bd = axis === 'z' ? paneW : 0.12;
+
+          // Dark anodized storefront window frame + warm-lit interior glass pane
+          const frameW = axis === 'x' ? paneW + 0.24 : 0.1;
+          const frameD = axis === 'z' ? paneW + 0.24 : 0.1;
+          if (isCenterEntry) {
+            this.addVisualBoxOnly(bx, baseY + 0.08, bz, frameW, 2.52, frameD, this.darkMetalMat, false, true);
+            this.addVisualBoxOnly(
+              bx + (axis === 'z' ? sign * 0.02 : 0),
+              baseY + 0.16,
+              bz + (axis === 'x' ? sign * 0.02 : 0),
+              axis === 'x' ? paneW * 0.86 : 0.1,
+              2.3,
+              axis === 'z' ? paneW * 0.86 : 0.1,
+              this.storeGlassMat,
+              false,
+              false,
+            );
+            // Center vertical door mullion + subtle entry threshold step
+            this.addVisualBoxOnly(
+              bx + (axis === 'z' ? sign * 0.035 : 0),
+              baseY + 0.12,
+              bz + (axis === 'x' ? sign * 0.035 : 0),
+              axis === 'x' ? 0.14 : 0.14,
+              2.38,
+              axis === 'z' ? 0.14 : 0.14,
+              this.darkMetalMat,
+              false,
+              true,
+            );
+          } else {
+            this.addVisualBoxOnly(bx, baseY + 0.58, bz, frameW, 1.98, frameD, this.darkMetalMat, false, true);
+            this.addVisualBoxOnly(
+              bx + (axis === 'z' ? sign * 0.02 : 0),
+              baseY + 0.66,
+              bz + (axis === 'x' ? sign * 0.02 : 0),
+              bw,
+              1.8,
+              bd,
+              this.storeGlassMat,
+              false,
+              false,
+            );
+            // Architectural upper transom mullion bar across shopfront display glass
+            this.addVisualBoxOnly(
+              bx + (axis === 'z' ? sign * 0.032 : 0),
+              baseY + 2.02,
+              bz + (axis === 'x' ? sign * 0.032 : 0),
+              axis === 'x' ? paneW + 0.04 : 0.13,
+              0.09,
+              axis === 'z' ? paneW + 0.04 : 0.13,
+              this.darkMetalMat,
+              false,
+              true,
+            );
+          }
+        }
+        // Separating vertical stone/masonry pilasters
+        for (let i = 0; i <= bayCount; i++) {
+          const pilOff = -usable * 0.5 + bayStep * i;
+          const px = axis === 'x' ? spec.x + pilOff : spec.x + sign * (depthHalf + 0.09);
+          const pz = axis === 'z' ? spec.z + pilOff : spec.z + sign * (depthHalf + 0.09);
+          this.addVisualBoxOnly(
+            px,
+            baseY,
+            pz,
+            axis === 'x' ? 0.42 : 0.22,
+            podiumH,
+            axis === 'z' ? 0.42 : 0.22,
+            trimMat,
+            false,
+            true,
+          );
+        }
+      };
+
+      populateWallBays('x', 1, spec.w, spec.d * 0.5);
+      populateWallBays('x', -1, spec.w, spec.d * 0.5);
+      populateWallBays('z', 1, spec.d, spec.w * 0.5);
+      populateWallBays('z', -1, spec.d, spec.w * 0.5);
+    }
+
+    // Mid-height architectural belt cornice on taller blocks for less boxy vertical rhythm
+    if (spec.baseY === undefined && spec.h >= 13 && Math.min(spec.w, spec.d) >= 12) {
+      const midY = baseY + spec.h * 0.58;
+      const bandMat = this.getTintMat(spec.facade === 'glass' ? 0x3b444d : 0xb3a898, 0.82);
+      this.addVisualBoxOnly(spec.x, midY, spec.z, spec.w + 0.36, 0.32, spec.d + 0.36, bandMat, false, true);
+    }
+
+    // Corner masonry pilasters on larger buildings for genuine depth
+    if (spec.h >= 10 && Math.min(spec.w, spec.d) >= 12) {
+      const pilMat =
+        spec.facade === 'glass'
+          ? this.darkMetalMat
+          : this.getTintMat(spec.facade === 'brick' ? 0x614940 : 0x948777, 0.85);
+      const pw = 0.72;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          this.addVisualBoxOnly(
+            spec.x + sx * (spec.w * 0.5 - 0.12),
+            baseY,
+            spec.z + sz * (spec.d * 0.5 - 0.12),
+            pw,
+            spec.h,
+            pw,
+            pilMat,
+            false,
+            true,
+          );
+        }
+      }
+    }
 
     const roofY = baseY + spec.h;
     const roofMat = this.getTintMat(spec.roofColor, 0.9);
@@ -955,10 +1254,21 @@ export class CityBuilder {
     roofCap.receiveShadow = true;
     this.rootGroup.add(roofCap);
 
+    // Stepped penthouse setback crown on tall towers for richer city skyline
+    if (spec.h >= 15 && Math.min(spec.w, spec.d) >= 15) {
+      const phW = spec.w * 0.58;
+      const phD = spec.d * 0.58;
+      const phH = Math.min(3.4, spec.h * 0.14);
+      this.addVisualBoxOnly(spec.x, roofY + 0.35, spec.z, phW, phH, phD, roofMat, true, true);
+    }
+
     if (spec.hasParapet) {
       const parapet = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w + 0.5, 0.75, spec.d + 0.5)), this.concreteMat);
       parapet.position.set(spec.x, roofY + 0.35, spec.z);
       this.rootGroup.add(parapet);
+      const coping = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w + 0.64, 0.14, spec.d + 0.64)), this.darkMetalMat);
+      coping.position.set(spec.x, roofY + 0.76, spec.z);
+      this.rootGroup.add(coping);
     }
 
     if (spec.hasHvac) {
@@ -984,11 +1294,28 @@ export class CityBuilder {
     }
 
     if (spec.awningColor !== undefined) {
-      const awningMat = this.getTintMat(spec.awningColor, 0.75);
-      const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w * 0.6, 0.35, 2.0)), awningMat);
-      awning.position.set(spec.x, baseY + 3.4, spec.z + spec.d / 2 + 0.9);
-      awning.rotation.x = 0.18;
+      const awningMat = this.getTintMat(spec.awningColor, 0.74);
+      const awningW = spec.w * 0.62;
+      const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(awningW, 0.28, 2.1)), awningMat);
+      awning.position.set(spec.x, baseY + 3.38, spec.z + spec.d / 2 + 0.92);
+      awning.rotation.x = 0.22;
+      awning.castShadow = true;
       this.rootGroup.add(awning);
+
+      // Clean dark awning valance bar & shop fascia plaque above entrance
+      const valance = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(awningW + 0.08, 0.18, 0.12)), this.darkMetalMat);
+      valance.position.set(spec.x, baseY + 3.12, spec.z + spec.d / 2 + 1.94);
+      this.rootGroup.add(valance);
+
+      const signBacking = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(Math.min(5.2, awningW * 0.65), 0.58, 0.16)), this.darkMetalMat);
+      signBacking.position.set(spec.x, baseY + 3.92, spec.z + spec.d / 2 + 0.14);
+      this.rootGroup.add(signBacking);
+      const signFace = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(Math.min(4.85, awningW * 0.6), 0.34, 0.08)),
+        this.getTintMat(0xefe6d4, 0.45),
+      );
+      signFace.position.set(spec.x, baseY + 3.92, spec.z + spec.d / 2 + 0.22);
+      this.rootGroup.add(signFace);
     }
 
     if (spec.neonAccentColor !== undefined) {
@@ -998,8 +1325,12 @@ export class CityBuilder {
           : spec.neonAccentColor === 0xffba2b
             ? this.neonGoldMat
             : this.neonPinkMat;
-      const strip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(spec.w * 0.74, 0.42, 0.25)), neonMat);
-      strip.position.set(spec.x, baseY + 4.4, spec.z + spec.d / 2 + 0.16);
+      const stripW = spec.w * 0.74;
+      const housing = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(stripW + 0.45, 0.58, 0.24)), this.darkMetalMat);
+      housing.position.set(spec.x, baseY + 4.45, spec.z + spec.d / 2 + 0.12);
+      this.rootGroup.add(housing);
+      const strip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(stripW, 0.26, 0.14)), neonMat);
+      strip.position.set(spec.x, baseY + 4.45, spec.z + spec.d / 2 + 0.24);
       this.rootGroup.add(strip);
     }
   }
@@ -1008,20 +1339,47 @@ export class CityBuilder {
     const trunkH = 3.2 * scale;
     const trunkR = 0.28 * scale;
 
-    const trunk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.75, trunkR, trunkH, 7)), this.barkMat);
+    // Concrete curb planter bed + soil mulch base around tree trunk
+    const planterRimMat = this.getTintMat(0x8c877c, 0.88);
+    const mulchMat = this.getTintMat(0x3a2c20, 0.96);
+    this.addVisualBoxOnly(x, groundY, z, 1.55 * scale, 0.11, 1.55 * scale, planterRimMat, false, true);
+    this.addVisualBoxOnly(x, groundY + 0.05, z, 1.28 * scale, 0.08, 1.28 * scale, mulchMat, false, true);
+
+    const trunk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.68, trunkR * 1.12, trunkH, 7)), this.barkMat);
     trunk.position.set(x, groundY + trunkH / 2, z);
     trunk.castShadow = true;
     trunk.receiveShadow = true;
     this.rootGroup.add(trunk);
 
-    const canopy1 = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(1.9 * scale, 0)), this.foliageMatA);
-    canopy1.position.set(x, groundY + trunkH + 1.1 * scale, z);
-    canopy1.castShadow = true;
-    this.rootGroup.add(canopy1);
+    // Sculpted split upper limbs anchoring a lush multi-cluster organic canopy
+    for (const [bx, bz, rx, rz] of [
+      [-0.45, 0.25, 0.28, 0.44],
+      [0.48, -0.32, -0.24, -0.42],
+    ]) {
+      const limb = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.34, trunkR * 0.56, 1.45 * scale, 6)), this.barkMat);
+      limb.position.set(x + bx * scale, groundY + trunkH * 0.88, z + bz * scale);
+      limb.rotation.set(rx, 0, rz);
+      limb.castShadow = true;
+      this.rootGroup.add(limb);
+    }
 
-    const canopy2 = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(1.35 * scale, 0)), this.foliageMatB);
-    canopy2.position.set(x + 0.55 * scale, groundY + trunkH + 2.0 * scale, z - 0.35 * scale);
-    this.rootGroup.add(canopy2);
+    const clusters: Array<[number, number, number, number, boolean]> = [
+      [0, trunkH + 1.05 * scale, 0, 1.75 * scale, true],
+      [-0.95 * scale, trunkH + 0.72 * scale, 0.55 * scale, 1.25 * scale, false],
+      [0.92 * scale, trunkH + 0.85 * scale, -0.45 * scale, 1.3 * scale, false],
+      [-0.32 * scale, trunkH + 1.78 * scale, -0.58 * scale, 1.28 * scale, true],
+      [0.48 * scale, trunkH + 1.9 * scale, 0.36 * scale, 1.15 * scale, false],
+    ];
+    for (const [cx, cy, cz, radius, useA] of clusters) {
+      const canopy = new THREE.Mesh(
+        this.trackGeo(new THREE.IcosahedronGeometry(radius, 1)),
+        useA ? this.foliageMatA : this.foliageMatB,
+      );
+      canopy.position.set(x + cx, groundY + cy, z + cz);
+      canopy.castShadow = useA;
+      canopy.receiveShadow = true;
+      this.rootGroup.add(canopy);
+    }
 
     if (withCollider) {
       this.physics.addStaticCylinder({
@@ -1042,17 +1400,32 @@ export class CityBuilder {
     group.rotation.y = yaw;
 
     const poleH = 6.2;
-    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.1, 0.16, poleH, 6)), this.darkMetalMat);
-    pole.position.y = poleH / 2;
+    const plinth = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 0.85, 8)), this.darkMetalMat);
+    plinth.position.y = 0.425;
+    group.add(plinth);
+
+    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.09, 0.14, poleH - 0.8, 7)), this.darkMetalMat);
+    pole.position.y = 0.8 + (poleH - 0.8) / 2;
     group.add(pole);
 
-    const arm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.14, 1.8)), this.darkMetalMat);
-    arm.position.set(0, poleH - 0.1, 0.85);
+    const arm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.12, 0.12, 1.85)), this.darkMetalMat);
+    arm.position.set(0, poleH - 0.18, 0.82);
+    arm.rotation.x = -0.09;
     group.add(arm);
 
-    const bulb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.14, 0.55)), this.lampGlowMat);
-    bulb.position.set(0, poleH - 0.2, 1.65);
+    const hood = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.38, 0.14, 0.68)), this.darkMetalMat);
+    hood.position.set(0, poleH - 0.11, 1.65);
+    group.add(hood);
+
+    const bulb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.3, 0.08, 0.52)), this.lampGlowMat);
+    bulb.position.set(0, poleH - 0.19, 1.65);
     group.add(bulb);
+
+    // Warm night pavement illumination pool (zero extra WebGL point lights, faded dynamically by TimeOfDaySystem)
+    const pool = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(3.1, 12)), this.lampPoolMat);
+    pool.rotation.x = -Math.PI * 0.5;
+    pool.position.set(0, 0.015, 0.35);
+    group.add(pool);
 
     this.rootGroup.add(group);
     this.physics.addStaticCylinder({
@@ -1164,6 +1537,9 @@ export class CityBuilder {
     group.position.set(b.doorX, b.doorY, b.doorZ);
 
     const frameMat = this.getTintMat(b.frameColor, 0.55, 0.25);
+    const surroundMat = this.getTintMat(0x282d36, 0.78, 0.14);
+    const kickplateMat = this.getTintMat(0x414650, 0.85);
+    const interiorBackMat = this.getTintMat(0x10131a, 0.92);
     const doorGlassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1e2c3a,
@@ -1173,14 +1549,51 @@ export class CityBuilder {
         metalness: 0.35,
       }),
     );
+    const displayGlowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x20303e,
+        emissive: b.signColor,
+        emissiveIntensity: 0.28,
+        roughness: 0.18,
+        metalness: 0.4,
+      }),
+    );
 
-    // Door frame pillars & header
-    for (const sx of [-1.25, 1.25]) {
-      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 2.8, 0.32)), frameMat);
-      post.position.set(sx, 1.4, 0.08);
-      group.add(post);
+    // Solid opaque architectural storefront surround backing so stretched building windows never bleed behind shop doors/windows
+    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 3.65, 0.26)), interiorBackMat);
+    backWall.position.set(0, 1.825, -0.06);
+    group.add(backWall);
+
+    // Architectural fascia band + flanking stone/metal piers
+    const fascia = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.36, 0.72, 0.38)), surroundMat);
+    fascia.position.set(0, 3.3, 0.04);
+    group.add(fascia);
+
+    for (const px of [-3.52, -1.25, 1.25, 3.52]) {
+      const pier = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(Math.abs(px) > 2 ? 0.32 : 0.24, 3.05, 0.34)),
+        Math.abs(px) > 2 ? surroundMat : frameMat,
+      );
+      pier.position.set(px, 1.525, 0.07);
+      group.add(pier);
     }
-    const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.74, 0.32, 0.4)), frameMat);
+
+    // Left & right storefront display windows above clean granite stall kickplates
+    for (const wx of [-2.38, 2.38]) {
+      const kick = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.04, 0.74, 0.3)), kickplateMat);
+      kick.position.set(wx, 0.37, 0.04);
+      group.add(kick);
+
+      const pane = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.98, 2.02, 0.1)), displayGlowMat);
+      pane.position.set(wx, 1.78, 0.08);
+      group.add(pane);
+
+      const trimMid = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.02, 0.06, 0.16)), frameMat);
+      trimMid.position.set(wx, 2.28, 0.1);
+      group.add(trimMid);
+    }
+
+    const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.74, 0.32, 0.42)), frameMat);
     lintel.position.set(0, 2.86, 0.08);
     group.add(lintel);
 
@@ -1305,6 +1718,7 @@ export class CityBuilder {
   }
 
   public dispose(): void {
+    this.lampPoolTex.dispose();
     for (const m of this.materials) m.dispose();
     for (const g of this.geometries) g.dispose();
   }

@@ -10,6 +10,8 @@ export class MobileControls {
   private joyKnob: HTMLElement;
   private btnEnterCar: HTMLButtonElement;
   private btnTalk: HTMLButtonElement;
+  private btnAim: HTMLButtonElement;
+  private btnReload: HTMLButtonElement;
   private btnHit: HTMLButtonElement;
   private btnSprint: HTMLButtonElement;
   private btnJump: HTMLButtonElement;
@@ -21,6 +23,9 @@ export class MobileControls {
   private btnBoost: HTMLButtonElement;
   private btnExitCar: HTMLButtonElement;
   private btnPause: HTMLButtonElement;
+  private btnTopWpn: HTMLButtonElement;
+  private btnTopMap: HTMLButtonElement;
+  private btnTopFs: HTMLButtonElement;
   private rotateOverlay: HTMLElement;
   private btnPortraitFallback: HTMLButtonElement;
 
@@ -43,6 +48,8 @@ export class MobileControls {
   private sprintHeld = false;
   private handbrakeHeld = false;
   private boostHeld = false;
+  private aimHeld = false;
+  private fireHeld = false;
 
   constructor(input: InputManager) {
     this.input = input;
@@ -55,6 +62,8 @@ export class MobileControls {
 
     this.btnEnterCar = this.requireEl('btn-touch-enter') as HTMLButtonElement;
     this.btnTalk = this.requireEl('btn-touch-talk') as HTMLButtonElement;
+    this.btnAim = this.requireEl('btn-touch-aim') as HTMLButtonElement;
+    this.btnReload = this.requireEl('btn-touch-reload') as HTMLButtonElement;
     this.btnHit = this.requireEl('btn-touch-hit') as HTMLButtonElement;
     this.btnSprint = this.requireEl('btn-touch-sprint') as HTMLButtonElement;
     this.btnJump = this.requireEl('btn-touch-jump') as HTMLButtonElement;
@@ -66,6 +75,9 @@ export class MobileControls {
     this.btnBoost = this.requireEl('btn-touch-boost') as HTMLButtonElement;
     this.btnExitCar = this.requireEl('btn-touch-exit') as HTMLButtonElement;
     this.btnPause = this.requireEl('btn-touch-pause') as HTMLButtonElement;
+    this.btnTopWpn = this.requireEl('btn-touch-wpn') as HTMLButtonElement;
+    this.btnTopMap = this.requireEl('btn-touch-map') as HTMLButtonElement;
+    this.btnTopFs = this.requireEl('btn-touch-fs') as HTMLButtonElement;
     this.rotateOverlay = this.requireEl('rotate-device-overlay');
     this.btnPortraitFallback = this.requireEl('btn-portrait-fallback') as HTMLButtonElement;
 
@@ -100,6 +112,7 @@ export class MobileControls {
   public setDrivingMode(driving: boolean): void {
     if (this.driving === driving) return;
     this.driving = driving;
+    document.body.classList.toggle('touch-driving', driving && this.active);
     this.resetTouchButtons();
     if (driving) {
       this.walkPad.classList.add('hidden');
@@ -108,6 +121,11 @@ export class MobileControls {
       this.drivePad.classList.add('hidden');
       this.walkPad.classList.remove('hidden');
     }
+  }
+
+  public setFullscreenState(active: boolean): void {
+    this.btnTopFs.classList.toggle('is-pressed', active);
+    this.btnTopFs.textContent = active ? 'EXIT FS' : 'FS';
   }
 
   public setPaused(paused: boolean): void {
@@ -138,6 +156,7 @@ export class MobileControls {
       this.mode === 'on' || (this.mode === 'auto' && MobileControls.isTouchCapable());
     this.active = shouldShow;
     document.body.classList.toggle('touch-layout', shouldShow);
+    document.body.classList.toggle('touch-driving', shouldShow && this.driving);
     this.root.classList.toggle('hidden', !shouldShow);
     if (!shouldShow) {
       this.resetTouchButtons();
@@ -260,20 +279,6 @@ export class MobileControls {
       this.input.queueTalk();
     });
 
-    this.btnHit.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.input.notifyUserGesture();
-      this.input.queueAttack();
-    });
-
-    this.btnExitCar.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.input.notifyUserGesture();
-      this.input.queueInteract();
-    });
-
     this.btnPause.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -281,7 +286,45 @@ export class MobileControls {
       this.input.triggerPause();
     });
 
+    this.btnTopWpn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueWeaponWheel();
+    });
+
+    this.btnTopMap.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueMapToggle();
+    });
+
+    this.btnTopFs.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueFullscreenToggle();
+    });
+
+    this.btnReload.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueReload();
+    });
+
+    this.bindHoldButton(this.btnAim, (held) => {
+      this.aimHeld = held;
+      this.syncTouchAxes();
+    });
+
     // Hold buttons
+    this.bindHoldButton(this.btnHit, (held) => {
+      if (held) this.input.queueAttack();
+      this.fireHeld = held;
+      this.syncTouchAxes();
+    });
     this.bindHoldButton(this.btnSprint, (held) => {
       this.sprintHeld = held;
       this.syncTouchAxes();
@@ -305,6 +348,12 @@ export class MobileControls {
     this.bindHoldButton(this.btnHandbrake, (held) => {
       this.handbrakeHeld = held;
       this.syncTouchAxes();
+    });
+    this.btnExitCar.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueInteract();
     });
     this.bindHoldButton(this.btnBoost, (held) => {
       this.boostHeld = held;
@@ -363,6 +412,8 @@ export class MobileControls {
       steer: (this.leftHeld ? 1 : 0) - (this.rightHeld ? 1 : 0),
       handbrake: this.handbrakeHeld,
       boost: this.boostHeld,
+      aiming: this.aimHeld,
+      firing: this.fireHeld,
     });
   }
 
@@ -376,9 +427,13 @@ export class MobileControls {
     this.sprintHeld = false;
     this.handbrakeHeld = false;
     this.boostHeld = false;
+    this.aimHeld = false;
+    this.fireHeld = false;
     this.joyKnob.style.transform = 'translate(-50%, -50%)';
     for (const b of [
       this.btnSprint,
+      this.btnAim,
+      this.btnHit,
       this.btnSteerLeft,
       this.btnSteerRight,
       this.btnGas,
@@ -396,6 +451,8 @@ export class MobileControls {
       steer: 0,
       handbrake: false,
       boost: false,
+      aiming: false,
+      firing: false,
     });
   }
 }

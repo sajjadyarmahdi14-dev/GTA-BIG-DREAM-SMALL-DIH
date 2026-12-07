@@ -6,6 +6,8 @@ import {
   SPECIAL_APPEARANCES,
 } from '../npcs/NPCVisualProfiles.ts';
 import { CharacterLibrary, type RigBuildResult } from './CharacterGeometryLib.ts';
+import { SkeletalRigBuilder } from './SkeletalRigBuilder.ts';
+import { wrapSkeletalAsRigResult } from '../npcs/NPCAppearance.ts';
 
 export type ShowcaseViewMode = 'lineup_cast' | 'lineup_generic' | 'full_body' | 'face_closeup';
 
@@ -28,6 +30,7 @@ export class CharacterShowcase {
 
   private active = false;
   private lib: CharacterLibrary | null = null;
+  private skelBuilder: SkeletalRigBuilder | null = null;
   private stageGroup: THREE.Group | null = null;
   private studioCamera: THREE.PerspectiveCamera;
   private entries: ShowcaseEntry[] = [];
@@ -187,8 +190,9 @@ export class CharacterShowcase {
     const studioAmb = new THREE.HemisphereLight(0xeef4ff, 0x524c46, 0.65);
     grp.add(studioAmb);
 
+    this.skelBuilder = new SkeletalRigBuilder(this.lib!);
     this.rigs = this.entries.map((e) => {
-      const rig = this.lib!.buildHumanoidRig(e.spec);
+      const rig = wrapSkeletalAsRigResult(this.lib!, this.skelBuilder!, e.spec);
       grp.add(rig.root);
       return rig;
     });
@@ -214,6 +218,8 @@ export class CharacterShowcase {
       this.scene.remove(this.stageGroup);
       this.stageGroup = null;
     }
+    this.skelBuilder?.dispose();
+    this.skelBuilder = null;
     this.lib?.dispose();
     this.lib = null;
   }
@@ -283,6 +289,20 @@ export class CharacterShowcase {
       const r = this.rigs[i];
       if (!r.root.visible) continue;
       const spec = this.entries[i].spec;
+
+      if (r.skeletal) {
+        const clip =
+          spec.specialId === 'sajjad'
+            ? 'npc_sajjad_flex'
+            : spec.specialId === 'amir'
+              ? 'npc_amir_idle'
+              : spec.specialId === 'mersad'
+                ? 'npc_mersad_idle'
+                : 'idle';
+        r.skeletal.playLocomotion(clip, 0.2, 1.0);
+        r.skeletal.updateMixer(dt);
+        continue;
+      }
 
       r.hips.position.y = 0.88 + Math.sin(t * 2.1 + i) * 0.008;
       r.leftLegPivot.rotation.set(0.03, 0, 0);

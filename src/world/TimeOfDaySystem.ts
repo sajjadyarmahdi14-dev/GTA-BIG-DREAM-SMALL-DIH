@@ -5,6 +5,7 @@ import { SkyDomeController, SkyPalette } from './SkyDome';
 export interface NightEmissiveTargets {
   windowMats: THREE.MeshStandardMaterial[];
   lampGlowMat: THREE.MeshStandardMaterial;
+  lampPoolMat?: THREE.MeshBasicMaterial;
   neonMats: THREE.MeshStandardMaterial[];
   signalRedMat?: THREE.MeshStandardMaterial;
   signalGreenMat?: THREE.MeshStandardMaterial;
@@ -72,14 +73,14 @@ function kf(
 }
 
 const KEYFRAMES: AtmosphereKeyframe[] = [
-  kf(0.0, '#0c1630', '#192a4c', '#24375e', '#1a2234', '#c4d9ff', '#9dc0f5', 0.74, '#44639e', '#29324a', 0.68, '#18243d', 0.0042, 1.0, 0.28),
-  kf(5.0, '#101b36', '#213358', '#3c4868', '#1f2536', '#ffd1a6', '#98b2e2', 0.7, '#466196', '#2a3044', 0.64, '#222b42', 0.0041, 0.82, 0.35),
-  kf(6.8, '#2b5891', '#7d8db5', '#eba87d', '#5c493b', '#ffe0a3', '#ffc894', 1.45, '#9cb6d9', '#6b5644', 0.72, '#cf9d7a', 0.0038, 0.18, 0.85),
-  kf(12.0, '#2167b0', '#79aed9', '#dbe7ef', '#6e6556', '#fff6dc', '#fff1d0', 2.35, '#a8cff2', '#7c6e58', 0.86, '#cad9e6', 0.0032, 0.0, 1.0),
-  kf(15.5, '#2d6aa6', '#86a9c4', '#e3b178', '#7a5f47', '#ffe5a3', '#ffe1b0', 2.2, '#9bc4e8', '#7d654b', 0.78, '#dab283', 0.0035, 0.0, 1.0),
-  kf(18.4, '#243c70', '#8f6b84', '#eb8855', '#543c32', '#ffbc6b', '#ff9b57', 1.55, '#9e7ca6', '#5e4439', 0.68, '#bd7b62', 0.0041, 0.35, 0.92),
-  kf(20.2, '#131d38', '#25365c', '#464166', '#232436', '#c2d4ff', '#9bb3e6', 0.76, '#485f94', '#2c3044', 0.66, '#252942', 0.0043, 0.88, 0.32),
-  kf(24.0, '#0c1630', '#192a4c', '#24375e', '#1a2234', '#c4d9ff', '#9dc0f5', 0.74, '#44639e', '#29324a', 0.68, '#18243d', 0.0042, 1.0, 0.28),
+  kf(0.0, '#122144', '#223863', '#304978', '#25314b', '#cfe0ff', '#b2ceff', 1.18, '#7296d8', '#565c7c', 1.12, '#1e304e', 0.0032, 1.0, 0.38),
+  kf(5.0, '#16254a', '#28406c', '#46587e', '#283148', '#ffd8b0', '#acc6ef', 1.05, '#7092d0', '#525874', 1.02, '#273552', 0.0034, 0.82, 0.42),
+  kf(6.8, '#2b5891', '#7d8db5', '#eba87d', '#5c493b', '#ffe0a3', '#ffc894', 1.54, '#a2bce0', '#705a48', 0.8, '#cf9d7a', 0.0036, 0.18, 0.85),
+  kf(12.0, '#2269b4', '#7db2dc', '#dde9f0', '#756b5c', '#fff7e0', '#fff2d4', 2.45, '#b2d6f5', '#887860', 0.94, '#cedde8', 0.0029, 0.0, 1.0),
+  kf(15.5, '#2d6aa6', '#88abc6', '#e4b37a', '#7c624b', '#ffe5a3', '#ffe1b0', 2.28, '#a2c9eb', '#846b50', 0.88, '#dab486', 0.0032, 0.0, 1.0),
+  kf(18.4, '#243c70', '#8f6b84', '#eb8855', '#584036', '#ffbc6b', '#ff9b57', 1.66, '#a482ac', '#684c40', 0.8, '#bd7b62', 0.0038, 0.35, 0.92),
+  kf(20.2, '#172549', '#2d4472', '#4d4d76', '#2b3048', '#c8d9ff', '#aec8f6', 1.16, '#6e8fce', '#565678', 1.08, '#283252', 0.0034, 0.88, 0.4),
+  kf(24.0, '#122144', '#223863', '#304978', '#25314b', '#cfe0ff', '#b2ceff', 1.18, '#7296d8', '#565c7c', 1.12, '#1e304e', 0.0032, 1.0, 0.38),
 ];
 
 const FULL_DAY_SECONDS = 420; // 7 minutes for a complete 24-hour cycle
@@ -252,15 +253,19 @@ export class TimeOfDaySystem {
     skyDome.update(this.tempSunDir, this.palette, this.nightFactor, sunStrength);
 
     // Shared building, streetlamp, neon, and vehicle headlight emissives
-    const windowGlow = THREE.MathUtils.lerp(0.05, 0.96, this.nightFactor);
-    const lampGlow = THREE.MathUtils.lerp(0.18, 2.1, this.nightFactor);
-    const neonGlow = THREE.MathUtils.lerp(0.65, 2.35, this.nightFactor);
+    const windowGlow = THREE.MathUtils.lerp(0.02, 0.62, this.nightFactor);
+    const lampGlow = THREE.MathUtils.lerp(0.18, 2.2, this.nightFactor);
+    const neonGlow = THREE.MathUtils.lerp(0.6, 2.4, this.nightFactor);
 
     if (this.nightTargets) {
       for (const mat of this.nightTargets.windowMats) {
         mat.emissiveIntensity = windowGlow;
       }
       this.nightTargets.lampGlowMat.emissiveIntensity = lampGlow;
+      if (this.nightTargets.lampPoolMat) {
+        this.nightTargets.lampPoolMat.opacity = THREE.MathUtils.lerp(0.0, 0.44, Math.pow(this.nightFactor, 1.25));
+        this.nightTargets.lampPoolMat.visible = this.nightTargets.lampPoolMat.opacity > 0.01;
+      }
       for (const mat of this.nightTargets.neonMats) {
         mat.emissiveIntensity = neonGlow;
       }

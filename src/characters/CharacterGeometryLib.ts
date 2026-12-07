@@ -18,6 +18,8 @@ import type {
   TopStyle,
 } from '../npcs/NPCTypes.ts';
 
+import type { SkeletalHumanoidRig } from './SkeletalRigBuilder.ts';
+
 export interface RigBuildResult {
   root: THREE.Group;
   hips: THREE.Group;
@@ -32,6 +34,7 @@ export interface RigBuildResult {
   leftShinPivot: THREE.Group;
   rightShinPivot: THREE.Group;
   cigaretteSmokeTip?: THREE.Mesh;
+  skeletal?: SkeletalHumanoidRig;
   setExpression: (expr: FacialExpression) => void;
   setDetailLod: (distToCameraOrPlayer: number) => void;
   dispose: () => void;
@@ -55,7 +58,7 @@ export interface BuildProfile {
   shoulderSlouchY: number;
 }
 
-const BUILD_PRESETS: Record<BodyBuild, BuildProfile> = {
+export const BUILD_PRESETS: Record<BodyBuild, BuildProfile> = {
   slim: {
     shoulderW: 0.36,
     chestW: 0.33,
@@ -143,7 +146,7 @@ const BUILD_PRESETS: Record<BodyBuild, BuildProfile> = {
   },
 };
 
-interface HeadProfile {
+export interface HeadProfile {
   jawRx: number;
   jawRz: number;
   cheekRx: number;
@@ -155,12 +158,12 @@ interface HeadProfile {
   squareness: number;
 }
 
-const HEAD_PROFILES: Record<FaceShape, HeadProfile> = {
-  oval: { jawRx: 0.082, jawRz: 0.095, cheekRx: 0.106, cheekRz: 0.118, browRx: 0.11, browRz: 0.122, crownH: 0.325, chinForward: -0.015, squareness: 0.22 },
-  square: { jawRx: 0.098, jawRz: 0.104, cheekRx: 0.112, cheekRz: 0.122, browRx: 0.114, browRz: 0.124, crownH: 0.322, chinForward: -0.018, squareness: 0.52 },
-  round: { jawRx: 0.096, jawRz: 0.106, cheekRx: 0.118, cheekRz: 0.126, browRx: 0.115, browRz: 0.124, crownH: 0.318, chinForward: -0.012, squareness: 0.14 },
-  angular: { jawRx: 0.078, jawRz: 0.094, cheekRx: 0.112, cheekRz: 0.122, browRx: 0.113, browRz: 0.124, crownH: 0.328, chinForward: -0.022, squareness: 0.42 },
-  heavy: { jawRx: 0.108, jawRz: 0.114, cheekRx: 0.122, cheekRz: 0.13, browRx: 0.118, browRz: 0.126, crownH: 0.32, chinForward: -0.014, squareness: 0.36 },
+export const HEAD_PROFILES: Record<FaceShape, HeadProfile> = {
+  oval: { jawRx: 0.08, jawRz: 0.094, cheekRx: 0.105, cheekRz: 0.116, browRx: 0.108, browRz: 0.12, crownH: 0.298, chinForward: -0.016, squareness: 0.22 },
+  square: { jawRx: 0.095, jawRz: 0.102, cheekRx: 0.111, cheekRz: 0.12, browRx: 0.112, browRz: 0.122, crownH: 0.296, chinForward: -0.018, squareness: 0.48 },
+  round: { jawRx: 0.094, jawRz: 0.104, cheekRx: 0.116, cheekRz: 0.124, browRx: 0.113, browRz: 0.122, crownH: 0.292, chinForward: -0.012, squareness: 0.14 },
+  angular: { jawRx: 0.077, jawRz: 0.092, cheekRx: 0.11, cheekRz: 0.119, browRx: 0.111, browRz: 0.122, crownH: 0.302, chinForward: -0.022, squareness: 0.38 },
+  heavy: { jawRx: 0.105, jawRz: 0.112, cheekRx: 0.12, cheekRz: 0.128, browRx: 0.116, browRz: 0.124, crownH: 0.294, chinForward: -0.014, squareness: 0.34 },
 };
 
 const EXPRESSION_INDEX: Record<FacialExpression, number> = {
@@ -179,7 +182,7 @@ const IRIS_HEX: Record<IrisTone, string> = {
   emerald: '#2d664f',
 };
 
-interface LoftRing {
+export interface LoftRing {
   y: number;
   rx: number;
   rz: number;
@@ -192,7 +195,7 @@ interface LoftRing {
 /**
  * Generates an indexed stylized lofted geometry from cross-sectional superellipse rings.
  */
-function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = true, capTop = true): THREE.BufferGeometry {
+export function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = true, capTop = true): THREE.BufferGeometry {
   const cols = radialSegs;
   const ringCount = rings.length;
   const vertsPerRing = cols + 1;
@@ -264,11 +267,11 @@ function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = tr
 
 function sampleHeadRingAtY(hp: HeadProfile, y: number): { rx: number; rz: number; oz: number; sq: number } {
   const headRings = [
-    { y: 0.056, rx: hp.jawRx * 0.78, rz: hp.jawRz * 0.8, oz: hp.chinForward, sq: hp.squareness },
-    { y: 0.095, rx: hp.jawRx, rz: hp.jawRz, oz: hp.chinForward * 0.85, sq: hp.squareness },
-    { y: 0.162, rx: hp.cheekRx, rz: hp.cheekRz, oz: -0.008, sq: hp.squareness * 0.82 },
-    { y: 0.222, rx: hp.browRx, rz: hp.browRz, oz: -0.012, sq: hp.squareness * 0.72 },
-    { y: 0.285, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, oz: 0.0, sq: 0.24 },
+    { y: 0.036, rx: hp.jawRx * 0.72, rz: hp.jawRz * 0.74, oz: hp.chinForward * 1.15, sq: hp.squareness },
+    { y: 0.078, rx: hp.jawRx, rz: hp.jawRz, oz: hp.chinForward * 0.85, sq: hp.squareness },
+    { y: 0.142, rx: hp.cheekRx, rz: hp.cheekRz, oz: -0.008, sq: hp.squareness * 0.78 },
+    { y: 0.204, rx: hp.browRx, rz: hp.browRz, oz: -0.012, sq: hp.squareness * 0.68 },
+    { y: 0.262, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, oz: 0.0, sq: 0.22 },
   ];
   for (let i = 0; i < headRings.length - 1; i++) {
     const a = headRings[i];
@@ -292,14 +295,14 @@ function sampleHeadRingAtY(hp: HeadProfile, y: number): { rx: number; rz: number
  */
 function createFaceOverlayPatchGeometry(shape: FaceShape, expr: FacialExpression): THREE.BufferGeometry {
   const hp = HEAD_PROFILES[shape];
-  const cols = 10;
+  const cols = 14;
   const rowSpecs: Array<{ y: number; v: number }> = [
-    { y: 0.088, v: 0.04 },
-    { y: 0.122, v: 0.22 },
-    { y: 0.162, v: 0.43 },
-    { y: 0.194, v: 0.6 },
-    { y: 0.222, v: 0.76 },
-    { y: 0.268, v: 0.96 },
+    { y: 0.064, v: 0.04 },
+    { y: 0.102, v: 0.23 },
+    { y: 0.142, v: 0.44 },
+    { y: 0.175, v: 0.61 },
+    { y: 0.205, v: 0.77 },
+    { y: 0.246, v: 0.96 },
   ];
   const rows = rowSpecs.length;
   const exprIdx = EXPRESSION_INDEX[expr];
@@ -315,14 +318,13 @@ function createFaceOverlayPatchGeometry(shape: FaceShape, expr: FacialExpression
     const ring = sampleHeadRingAtY(hp, y);
     for (let c = 0; c <= cols; c++) {
       const t = c / cols;
-      // Match the 10-sided sculpted head chord curvature plus clean 4.8mm outward offset
-      const theta = (t - 0.5) * Math.PI * 0.72;
+      const theta = (t - 0.5) * Math.PI * 0.7;
       const cs = Math.cos(theta);
       const sn = Math.sin(theta);
       const sx = Math.sign(sn) * Math.pow(Math.abs(sn), 1 - ring.sq * 0.48);
       const sz = Math.sign(cs) * Math.pow(Math.abs(cs), 1 - ring.sq * 0.48);
-      const px = sx * (ring.rx + 0.0046);
-      const pz = ring.oz - sz * (ring.rz + 0.0056);
+      const px = sx * (ring.rx + 0.0022);
+      const pz = ring.oz - sz * (ring.rz + 0.0026);
       positions.push(px, y, pz);
       uvs.push(uStart + t * uSpan, v);
     }
@@ -379,27 +381,53 @@ function drawStylizedFaceTile(
     eyeShapeIdx: number;
   },
 ): void {
-  const W = 128;
-  const cx = tileX + W * 0.5;
-  const shadowSkin = mixHex(opts.skinColor, 0x2b140d, 0.36);
-  const lipMain = mixHex(opts.skinColor, 0x72312a, 0.56);
-  const lipShade = mixHex(opts.skinColor, 0x3b1815, 0.68);
+  ctx.save();
+  ctx.translate(tileX, 0);
+  ctx.scale(2, 2);
+  const cx = 64;
+  const shadowSkin = mixHex(opts.skinColor, 0x2b140d, 0.34);
+  const blushSkin = mixHex(opts.skinColor, 0xb85848, 0.22);
+  const browTint = mixHex(opts.skinColor, 0x3b1e14, 0.24);
+  const lipMain = mixHex(opts.skinColor, 0x7c362e, 0.54);
+  const lipHighlight = mixHex(opts.skinColor, 0xb8685c, 0.4);
+  const lipShade = mixHex(opts.skinColor, 0x381512, 0.72);
   const hairHex = `#${new THREE.Color(opts.hairColor).getHexString()}`;
   const matureHairHex = opts.age === 'mature' ? mixHex(opts.hairColor, 0xa8aab2, 0.35) : hairHex;
   const irisHex = IRIS_HEX[opts.irisTone];
 
+  // Soft stylized facial structure shading (subtle eye-socket shadow + warm cheek glow)
+  for (const side of [-1, 1]) {
+    const socketGrad = ctx.createRadialGradient(cx + side * 20, 48, 2, cx + side * 20, 48, 16);
+    socketGrad.addColorStop(0, 'rgba(35, 16, 10, 0.20)');
+    socketGrad.addColorStop(1, 'rgba(35, 16, 10, 0)');
+    ctx.fillStyle = socketGrad;
+    ctx.fillRect(cx + side * 20 - 16, 32, 32, 30);
+
+    const cheekGrad = ctx.createRadialGradient(cx + side * 26, 68, 2, cx + side * 26, 68, 16);
+    cheekGrad.addColorStop(0, `${blushSkin}44`);
+    cheekGrad.addColorStop(1, `${blushSkin}00`);
+    ctx.fillStyle = cheekGrad;
+    ctx.fillRect(cx + side * 26 - 16, 52, 32, 30);
+  }
+
+  // Subtle philtrum + chin crease contour
+  ctx.strokeStyle = `${browTint}55`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(cx - 2.5, 72);
+  ctx.lineTo(cx - 2, 82);
+  ctx.moveTo(cx + 2.5, 72);
+  ctx.lineTo(cx + 2, 82);
+  ctx.stroke();
+
   if (opts.age === 'mature') {
     ctx.strokeStyle = shadowSkin;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(cx - 18, 22);
     ctx.lineTo(cx + 18, 22);
     ctx.moveTo(cx - 14, 17);
     ctx.lineTo(cx + 14, 17);
-    ctx.stroke();
-
-    // Laugh / nasolabial creases
-    ctx.beginPath();
     ctx.moveTo(cx - 14, 67);
     ctx.lineTo(cx - 21, 86);
     ctx.moveTo(cx + 14, 67);
@@ -411,22 +439,20 @@ function drawStylizedFaceTile(
   if (opts.facialHair === 'stubble') {
     const softTone = mixHex(opts.skinColor, opts.hairColor, 0.16);
     const midTone = mixHex(opts.skinColor, opts.hairColor, 0.25);
-    for (let sy = 75; sy <= 119; sy += 2) {
-      for (let sx = -32; sx <= 32; sx += 2) {
+    for (let sy = 75; sy <= 119; sy += 1.5) {
+      for (let sx = -32; sx <= 32; sx += 1.5) {
         const ax = Math.abs(sx);
         if (sy < 83) {
-          // Subtle upper-lip stubble curving down toward mouth corners
           if (sy > 80 || ax > 16 || (sy < 77 && ax < 6)) continue;
         } else {
-          // Mouth clearance zone + rounded jawline falloff
           if (ax < 14 && sy < 95) continue;
           if (sy > 106 && ax > 27 - (sy - 106) * 0.65) continue;
           if (ax > 29) continue;
         }
-        const h = ((sx * 73 + sy * 139) & 0x7fffffff) % 11;
+        const h = ((Math.round(sx * 2) * 73 + Math.round(sy * 2) * 139) & 0x7fffffff) % 11;
         if (h < 5) continue;
         ctx.fillStyle = h >= 9 ? midTone : softTone;
-        ctx.fillRect(cx + sx + ((sy >> 1) & 1), sy, 1, 1);
+        ctx.fillRect(cx + sx, sy, 0.9, 0.9);
       }
     }
   } else if (opts.facialHair === 'moustache') {
@@ -442,11 +468,18 @@ function drawStylizedFaceTile(
     ctx.fill();
   } else if (opts.facialHair === 'goatee') {
     ctx.fillStyle = matureHairHex;
-    // Crisp trimmed moustache connecting down around chin
-    ctx.fillRect(cx - 15, 76, 30, 5);
-    ctx.fillRect(cx - 17, 79, 5, 28);
-    ctx.fillRect(cx + 12, 79, 5, 28);
-    ctx.fillRect(cx - 14, 102, 28, 17);
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, 77);
+    ctx.quadraticCurveTo(cx, 74, cx + 16, 77);
+    ctx.lineTo(cx + 17, 108);
+    ctx.quadraticCurveTo(cx, 121, cx - 17, 108);
+    ctx.closePath();
+    ctx.moveTo(cx - 11, 82);
+    ctx.lineTo(cx - 11, 99);
+    ctx.quadraticCurveTo(cx, 103, cx + 11, 99);
+    ctx.lineTo(cx + 11, 82);
+    ctx.closePath();
+    ctx.fill('evenodd');
   } else if (opts.facialHair === 'full_beard') {
     ctx.fillStyle = matureHairHex;
     ctx.beginPath();
@@ -463,148 +496,173 @@ function drawStylizedFaceTile(
     ctx.fillRect(cx - 18, 74, 36, 7);
   }
 
-  // Stylized Eyes (cx ± 20, py ~ 49)
+  // Stylized Eyes (cx ± 19, py ~ 49)
   const eyeY = expr === 'surprised' ? 47 : 49;
-  const eyeH = expr === 'surprised' ? 12 : expr === 'angry' ? 7 : opts.eyeShapeIdx === 1 ? 8 : 10;
-  const eyeW = opts.eyeShapeIdx === 2 ? 15 : 14;
+  const eyeH = expr === 'surprised' ? 11.5 : expr === 'angry' ? 7.2 : opts.eyeShapeIdx === 1 ? 8.2 : 9.8;
+  const eyeW = opts.eyeShapeIdx === 2 ? 15.2 : 14.2;
 
   for (const side of [-1, 1]) {
-    const ex = cx + side * 20;
-    // Under-eye crease
-    ctx.fillStyle = shadowSkin;
-    ctx.fillRect(ex - eyeW * 0.5, eyeY + eyeH * 0.5 + 1, eyeW, 2);
+    const ex = cx + side * 19.5;
+    // Soft lower eyelid crease
+    ctx.strokeStyle = shadowSkin;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(ex - eyeW * 0.42, eyeY + eyeH * 0.56);
+    ctx.quadraticCurveTo(ex, eyeY + eyeH * 0.72, ex + eyeW * 0.42, eyeY + eyeH * 0.56);
+    ctx.stroke();
 
-    // Sclera white
-    ctx.fillStyle = '#f2efe9';
+    // Sclera white with subtle upper lid shadow
+    ctx.fillStyle = '#f3efe8';
     ctx.beginPath();
     ctx.ellipse(ex, eyeY, eyeW * 0.5, eyeH * 0.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Colored Iris
-    const irisR = expr === 'surprised' ? 3.8 : 4.4;
+    // Clip iris inside eye opening so angry/squint looks natural!
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(ex, eyeY, eyeW * 0.5, eyeH * 0.5, 0, 0, Math.PI * 2);
+    ctx.clip();
+
+    const irisR = expr === 'surprised' ? 3.8 : 4.5;
     ctx.fillStyle = irisHex;
     ctx.beginPath();
     ctx.arc(ex, eyeY, irisR, 0, Math.PI * 2);
     ctx.fill();
 
+    // Limbal ring
+    ctx.strokeStyle = '#120e0c';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+
     // Pupil
-    const pupilR = expr === 'surprised' ? 1.8 : 2.3;
-    ctx.fillStyle = '#111116';
+    const pupilR = expr === 'surprised' ? 1.7 : 2.3;
+    ctx.fillStyle = '#0f1014';
     ctx.beginPath();
     ctx.arc(ex, eyeY, pupilR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Specular eye catchlight
+    // Crisp dual eye catchlight
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(ex - 1.5, eyeY - 2.2, 2, 2);
-
-    // Crisp upper eyelid outline (PS2 / GTA San Andreas style)
-    ctx.strokeStyle = '#191412';
-    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(ex - eyeW * 0.56, eyeY + (expr === 'angry' ? 1 : 0));
-    ctx.quadraticCurveTo(ex, eyeY - eyeH * 0.65, ex + eyeW * 0.56, eyeY + (expr === 'angry' ? 1 : 0));
+    ctx.arc(ex - 1.4, eyeY - 1.5, 1.0, 0, Math.PI * 2);
+    ctx.arc(ex + 1.2, eyeY + 1.1, 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Crisp upper eyelid outline (GTA San Andreas DE / stylized hero aesthetic)
+    ctx.strokeStyle = '#171210';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ex - eyeW * 0.56, eyeY + (expr === 'angry' ? 1.2 : 0.3));
+    ctx.quadraticCurveTo(ex, eyeY - eyeH * 0.66, ex + eyeW * 0.56, eyeY + (expr === 'angry' ? 1.2 : 0.3));
     ctx.stroke();
   }
 
   // Eyebrows tailored cleanly per expression
   ctx.strokeStyle = matureHairHex;
-  ctx.lineWidth = opts.eyeShapeIdx === 1 ? 4.4 : 3.6;
+  ctx.lineWidth = opts.eyeShapeIdx === 1 ? 4.1 : 3.3;
   ctx.lineCap = 'round';
   for (const side of [-1, 1]) {
-    const bx = cx + side * 20;
-    let yInner = 34;
+    const bx = cx + side * 19.5;
+    let yInner = 34.5;
     let yOuter = 36;
     if (expr === 'happy') {
-      yInner = 31;
+      yInner = 31.5;
       yOuter = 34;
     } else if (expr === 'angry') {
       yInner = 39;
-      yOuter = 31;
+      yOuter = 31.5;
     } else if (expr === 'surprised') {
-      yInner = 27;
-      yOuter = 30;
+      yInner = 27.5;
+      yOuter = 30.5;
     } else if (expr === 'confused') {
-      yInner = side === -1 ? 37 : 29;
-      yOuter = side === -1 ? 36 : 33;
+      yInner = side === -1 ? 37 : 29.5;
+      yOuter = side === -1 ? 36 : 33.5;
     }
     ctx.beginPath();
-    ctx.moveTo(bx - side * 9, yInner);
-    ctx.quadraticCurveTo(bx, Math.min(yInner, yOuter) - 2, bx + side * 10, yOuter);
+    ctx.moveTo(bx - side * 8.5, yInner);
+    ctx.quadraticCurveTo(bx, Math.min(yInner, yOuter) - 2.2, bx + side * 9.5, yOuter);
     ctx.stroke();
   }
 
-  // Hairline framing top temples & softer oval nostrils right under 3D nose tip
+  // Hairline temples & soft nostrils under 3D nose tip
   ctx.fillStyle = matureHairHex;
   ctx.beginPath();
   ctx.moveTo(cx - 46, 0);
-  ctx.lineTo(cx - 42, 17);
-  ctx.quadraticCurveTo(cx - 28, 7, cx, 10);
-  ctx.quadraticCurveTo(cx + 28, 7, cx + 42, 17);
+  ctx.lineTo(cx - 42, 16);
+  ctx.quadraticCurveTo(cx - 28, 7, cx, 9.5);
+  ctx.quadraticCurveTo(cx + 28, 7, cx + 42, 16);
   ctx.lineTo(cx + 46, 0);
   ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = shadowSkin;
   ctx.beginPath();
-  ctx.arc(cx - 5, 69, 2.1, 0, Math.PI * 2);
-  ctx.arc(cx + 5, 69, 2.1, 0, Math.PI * 2);
+  ctx.ellipse(cx - 4.5, 69, 2.2, 1.5, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(cx + 4.5, 69, 2.2, 1.5, 0.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Expressive Mouth & Lips
+  // Expressive Mouth & Lips with Cupid's bow + lower lip highlight
   if (expr === 'happy') {
-    // Open confident teeth smile
     ctx.fillStyle = '#f2efe6';
     ctx.beginPath();
-    ctx.moveTo(cx - 15, 86);
-    ctx.quadraticCurveTo(cx, 88, cx + 15, 86);
-    ctx.quadraticCurveTo(cx, 100, cx - 15, 86);
+    ctx.moveTo(cx - 14.5, 86);
+    ctx.quadraticCurveTo(cx, 87.5, cx + 14.5, 86);
+    ctx.quadraticCurveTo(cx, 99, cx - 14.5, 86);
     ctx.fill();
     ctx.strokeStyle = lipShade;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.0;
     ctx.stroke();
   } else if (expr === 'angry') {
-    // Fierce clenched grimace / scowl
     ctx.fillStyle = '#ede8dc';
-    ctx.fillRect(cx - 12, 87, 24, 5);
+    ctx.fillRect(cx - 12, 87, 24, 4.5);
     ctx.strokeStyle = lipShade;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(cx - 14, 93);
     ctx.quadraticCurveTo(cx, 85, cx + 14, 93);
     ctx.stroke();
   } else if (expr === 'confused') {
-    // Crooked skeptical line
     ctx.strokeStyle = lipShade;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.moveTo(cx - 11, 91);
     ctx.quadraticCurveTo(cx, 89, cx + 12, 85);
     ctx.stroke();
   } else if (expr === 'surprised') {
-    // Rounded startled mouth
     ctx.fillStyle = '#2b1315';
     ctx.beginPath();
-    ctx.ellipse(cx, 91, 8, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, 91, 7.5, 8.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = lipMain;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
   } else {
-    // Neutral stylized upper & lower lip contour
+    // Upper lip (Cupid's bow)
     ctx.fillStyle = lipMain;
     ctx.beginPath();
     ctx.moveTo(cx - 13, 88);
-    ctx.quadraticCurveTo(cx, 85, cx + 13, 88);
-    ctx.quadraticCurveTo(cx, 94, cx - 13, 88);
+    ctx.quadraticCurveTo(cx - 5, 84.5, cx, 86.2);
+    ctx.quadraticCurveTo(cx + 5, 84.5, cx + 13, 88);
+    ctx.quadraticCurveTo(cx, 89.2, cx - 13, 88);
     ctx.fill();
+    // Lower lip fuller highlight
+    ctx.fillStyle = lipHighlight;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10.5, 88.4);
+    ctx.quadraticCurveTo(cx, 94.6, cx + 10.5, 88.4);
+    ctx.closePath();
+    ctx.fill();
+    // Mouth crease line
     ctx.strokeStyle = lipShade;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.7;
     ctx.beginPath();
     ctx.moveTo(cx - 13, 88);
-    ctx.lineTo(cx + 13, 88);
+    ctx.quadraticCurveTo(cx, 89.0, cx + 13, 88);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 export class CharacterLibrary {
@@ -741,14 +799,14 @@ export class CharacterLibrary {
     if (existing) return existing.mat;
 
     const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 128;
+    canvas.width = 2048;
+    canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, 1024, 128);
+    ctx.clearRect(0, 0, 2048, 256);
 
     const exprs: FacialExpression[] = ['neutral', 'happy', 'angry', 'confused', 'surprised'];
     for (let i = 0; i < exprs.length; i++) {
-      drawStylizedFaceTile(ctx, i * 128, exprs[i], opts);
+      drawStylizedFaceTile(ctx, i * 256, exprs[i], opts);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -759,9 +817,12 @@ export class CharacterLibrary {
 
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
-      alphaTest: 0.42,
+      alphaTest: 0.38,
       transparent: false,
-      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      roughness: 0.68,
       metalness: 0.02,
       side: THREE.FrontSide,
     });
@@ -772,18 +833,18 @@ export class CharacterLibrary {
   }
 
   public getHeadGeo(shape: FaceShape): THREE.BufferGeometry {
-    return this.getCachedGeo(`head:${shape}`, () => {
+    return this.getCachedGeo(`head2:${shape}`, () => {
       const hp = HEAD_PROFILES[shape];
       return createLoftedGeometry(
         [
-          { y: 0.056, rx: hp.jawRx * 0.78, rz: hp.jawRz * 0.8, offsetZ: hp.chinForward, squareness: hp.squareness },
-          { y: 0.095, rx: hp.jawRx, rz: hp.jawRz, offsetZ: hp.chinForward * 0.85, squareness: hp.squareness },
-          { y: 0.162, rx: hp.cheekRx, rz: hp.cheekRz, offsetZ: -0.008, squareness: hp.squareness * 0.82 },
-          { y: 0.222, rx: hp.browRx, rz: hp.browRz, offsetZ: -0.012, squareness: hp.squareness * 0.72 },
-          { y: 0.285, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, offsetZ: 0.0, squareness: 0.24 },
+          { y: 0.036, rx: hp.jawRx * 0.72, rz: hp.jawRz * 0.74, offsetZ: hp.chinForward * 1.15, squareness: hp.squareness },
+          { y: 0.078, rx: hp.jawRx, rz: hp.jawRz, offsetZ: hp.chinForward * 0.85, squareness: hp.squareness },
+          { y: 0.142, rx: hp.cheekRx, rz: hp.cheekRz, offsetZ: -0.008, squareness: hp.squareness * 0.78 },
+          { y: 0.204, rx: hp.browRx, rz: hp.browRz, offsetZ: -0.012, squareness: hp.squareness * 0.68 },
+          { y: 0.262, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, offsetZ: 0.0, squareness: 0.22 },
           { y: hp.crownH, rx: hp.browRx * 0.62, rz: hp.browRz * 0.65, offsetZ: 0.008, squareness: 0.15 },
         ],
-        10,
+        16,
       );
     });
   }
@@ -1583,14 +1644,14 @@ export class CharacterLibrary {
     if (hairStyle !== 'bald') {
       if (hairStyle === 'buzzcut') {
         const cap = new THREE.Mesh(
-          this.getCachedGeo(`hair:buzz:${hp.crownH}`, () =>
+          this.getCachedGeo(`hair2:buzz:${hp.crownH}`, () =>
             createLoftedGeometry(
               [
-                { y: 0.245, rx: hp.browRx * 0.99, rz: hp.browRz * 0.99, offsetZ: 0.004, squareness: 0.25 },
-                { y: 0.295, rx: hp.browRx * 0.96, rz: hp.browRz * 0.96, offsetZ: 0.006, squareness: 0.22 },
-                { y: hp.crownH + 0.008, rx: hp.browRx * 0.65, rz: hp.browRz * 0.68, offsetZ: 0.01, squareness: 0.16 },
+                { y: 0.218, rx: hp.browRx * 1.0, rz: hp.browRz * 1.0, offsetZ: 0.003, squareness: 0.25 },
+                { y: 0.265, rx: hp.browRx * 0.96, rz: hp.browRz * 0.96, offsetZ: 0.005, squareness: 0.22 },
+                { y: hp.crownH + 0.01, rx: hp.browRx * 0.65, rz: hp.browRz * 0.68, offsetZ: 0.008, squareness: 0.16 },
               ],
-              10,
+              14,
             ),
           ),
           hairMat,
@@ -1599,14 +1660,14 @@ export class CharacterLibrary {
       } else {
         // Contoured nape hair sweeping smoothly around the back skull with zero square edges
         const backHair = new THREE.Mesh(
-          this.getCachedGeo(`hair:nape:${hp.browRx.toFixed(3)}`, () =>
+          this.getCachedGeo(`hair2:nape:${hp.browRx.toFixed(3)}`, () =>
             createLoftedGeometry(
               [
-                { y: 0.165, rx: hp.jawRx * 0.86, rz: hp.jawRz * 0.62, offsetZ: hp.browRz * 0.46, squareness: 0.22 },
-                { y: 0.225, rx: hp.browRx * 0.96, rz: hp.browRz * 0.68, offsetZ: hp.browRz * 0.42, squareness: 0.24 },
-                { y: 0.285, rx: hp.browRx * 1.0, rz: hp.browRz * 0.72, offsetZ: hp.browRz * 0.36, squareness: 0.25 },
+                { y: 0.14, rx: hp.jawRx * 0.88, rz: hp.jawRz * 0.62, offsetZ: hp.browRz * 0.45, squareness: 0.22 },
+                { y: 0.198, rx: hp.browRx * 0.97, rz: hp.browRz * 0.68, offsetZ: hp.browRz * 0.42, squareness: 0.24 },
+                { y: 0.256, rx: hp.browRx * 1.02, rz: hp.browRz * 0.72, offsetZ: hp.browRz * 0.35, squareness: 0.25 },
               ],
-              10,
+              14,
             ),
           ),
           hairMat,
@@ -1614,14 +1675,14 @@ export class CharacterLibrary {
         headPivot.add(backHair);
 
         const crown = new THREE.Mesh(
-          this.getCachedGeo(`hair:crown:${hp.crownH}:${hp.browRx.toFixed(3)}`, () =>
+          this.getCachedGeo(`hair2:crown:${hp.crownH}:${hp.browRx.toFixed(3)}`, () =>
             createLoftedGeometry(
               [
-                { y: 0.254, rx: hp.browRx * 1.05, rz: hp.browRz * 1.05, offsetZ: -0.008, squareness: 0.28 },
-                { y: 0.296, rx: hp.browRx * 1.06, rz: hp.browRz * 1.06, offsetZ: 0.0, squareness: 0.26 },
-                { y: hp.crownH + 0.022, rx: hp.browRx * 0.74, rz: hp.browRz * 0.78, offsetZ: 0.006, squareness: 0.2 },
+                { y: 0.228, rx: hp.browRx * 1.05, rz: hp.browRz * 1.05, offsetZ: -0.006, squareness: 0.26 },
+                { y: 0.268, rx: hp.browRx * 1.06, rz: hp.browRz * 1.06, offsetZ: 0.002, squareness: 0.24 },
+                { y: hp.crownH + 0.022, rx: hp.browRx * 0.75, rz: hp.browRz * 0.78, offsetZ: 0.006, squareness: 0.18 },
               ],
-              10,
+              14,
             ),
           ),
           hairMat,
@@ -1631,47 +1692,68 @@ export class CharacterLibrary {
 
         if (hairStyle === 'pompadour' && hatStyle === 'none') {
           const wave = new THREE.Mesh(
-            this.getCachedGeo(`pomp:${hp.browRx.toFixed(3)}`, () =>
+            this.getCachedGeo(`pomp2:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
                 [
-                  { y: 0.31, rx: hp.browRx * 0.92, rz: hp.browRz * 0.98, offsetZ: -0.015, squareness: 0.34 },
-                  { y: 0.355, rx: hp.browRx * 0.84, rz: hp.browRz * 0.96, offsetZ: -0.032, squareness: 0.3 },
-                  { y: 0.395, rx: hp.browRx * 0.62, rz: hp.browRz * 0.72, offsetZ: -0.045, squareness: 0.24 },
+                  { y: 0.278, rx: hp.browRx * 0.94, rz: hp.browRz * 1.0, offsetZ: -0.015, squareness: 0.32 },
+                  { y: 0.328, rx: hp.browRx * 0.86, rz: hp.browRz * 1.02, offsetZ: -0.036, squareness: 0.28 },
+                  { y: 0.368, rx: hp.browRx * 0.62, rz: hp.browRz * 0.78, offsetZ: -0.052, squareness: 0.22 },
                 ],
-                10,
+                14,
               ),
             ),
             hairMat,
           );
           wave.castShadow = true;
           headPivot.add(wave);
+          for (const s of [-1, 1]) {
+            const burn = new THREE.Mesh(this.box(0.016, 0.072, 0.024), hairMat);
+            burn.position.set(s * (hp.cheekRx + 0.001), 0.19, -0.012);
+            headPivot.add(burn);
+          }
         } else if (hairStyle === 'spiky_club' && hatStyle === 'none') {
-          const spikeOffsets: Array<[number, number, number, number, number]> = [
-            [-0.072, 0.385, -0.045, -0.25, 0.22],
-            [0.0, 0.405, -0.055, -0.35, 0],
-            [0.072, 0.385, -0.035, -0.22, -0.24],
-            [-0.045, 0.38, 0.045, 0.22, 0.18],
-            [0.05, 0.382, 0.05, 0.25, -0.18],
+          const sweptCrest = new THREE.Mesh(
+            this.getCachedGeo(`spiky2:${hp.browRx.toFixed(3)}`, () =>
+              createLoftedGeometry(
+                [
+                  { y: 0.258, rx: hp.browRx * 0.96, rz: hp.browRz * 1.0, offsetZ: -0.008, squareness: 0.32 },
+                  { y: 0.308, rx: hp.browRx * 0.84, rz: hp.browRz * 0.96, offsetZ: -0.02, squareness: 0.36 },
+                  { y: 0.352, rx: hp.browRx * 0.56, rz: hp.browRz * 0.8, offsetZ: -0.034, squareness: 0.3 },
+                  { y: 0.376, rx: hp.browRx * 0.32, rz: hp.browRz * 0.54, offsetZ: -0.038, squareness: 0.22 },
+                ],
+                12,
+              ),
+            ),
+            hairMat,
+          );
+          sweptCrest.castShadow = true;
+          headPivot.add(sweptCrest);
+          const lockAngles: Array<[number, number, number, number, number]> = [
+            [-0.04, 0.334, -0.052, -0.45, 0.24],
+            [0.0, 0.352, -0.064, -0.52, -0.04],
+            [0.04, 0.334, -0.048, -0.42, -0.24],
+            [-0.062, 0.312, -0.018, -0.25, 0.42],
+            [0.062, 0.312, -0.018, -0.25, -0.42],
           ];
-          for (const [x, y, z, rx, rz] of spikeOffsets) {
-            const sp = new THREE.Mesh(
-              this.getCachedGeo('hairspike', () => new THREE.ConeGeometry(0.046, 0.13, 5)),
+          for (const [x, y, z, rx, rz] of lockAngles) {
+            const lock = new THREE.Mesh(
+              this.getCachedGeo('spikelock', () => new THREE.ConeGeometry(0.026, 0.088, 6)),
               hairMat,
             );
-            sp.position.set(x, y, z);
-            sp.rotation.set(rx, 0, rz);
-            headPivot.add(sp);
+            lock.position.set(x, y, z);
+            lock.rotation.set(rx, 0, rz);
+            headPivot.add(lock);
           }
         } else if (hairStyle === 'slick_undercut') {
           const ridge = new THREE.Mesh(
-            this.getCachedGeo(`undercut:${hp.browRx.toFixed(3)}`, () =>
+            this.getCachedGeo(`undercut2:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
                 [
-                  { y: 0.305, rx: hp.browRx * 0.86, rz: hp.browRz * 0.96, offsetZ: -0.008, squareness: 0.36 },
-                  { y: 0.35, rx: hp.browRx * 0.78, rz: hp.browRz * 0.94, offsetZ: -0.015, squareness: 0.32 },
-                  { y: 0.382, rx: hp.browRx * 0.56, rz: hp.browRz * 0.72, offsetZ: -0.012, squareness: 0.25 },
+                  { y: 0.276, rx: hp.browRx * 0.84, rz: hp.browRz * 0.96, offsetZ: -0.008, squareness: 0.36 },
+                  { y: 0.322, rx: hp.browRx * 0.76, rz: hp.browRz * 0.94, offsetZ: -0.012, squareness: 0.32 },
+                  { y: 0.354, rx: hp.browRx * 0.54, rz: hp.browRz * 0.72, offsetZ: -0.008, squareness: 0.24 },
                 ],
-                10,
+                12,
               ),
             ),
             hairMat,
@@ -1679,54 +1761,58 @@ export class CharacterLibrary {
           ridge.castShadow = true;
           headPivot.add(ridge);
           for (const s of [-1, 1]) {
-            const burn = new THREE.Mesh(this.box(0.018, 0.08, 0.028), hairMat);
-            burn.position.set(s * (hp.cheekRx + 0.001), 0.215, -0.015);
+            const burn = new THREE.Mesh(this.box(0.016, 0.072, 0.026), hairMat);
+            burn.position.set(s * (hp.cheekRx + 0.001), 0.188, -0.014);
             headPivot.add(burn);
           }
         } else if (hairStyle === 'fade_short') {
           const flatTop = new THREE.Mesh(
-            this.getCachedGeo(`fade:${hp.browRx.toFixed(3)}`, () =>
+            this.getCachedGeo(`fade2:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
                 [
-                  { y: 0.3, rx: hp.browRx * 0.98, rz: hp.browRz * 0.98, offsetZ: -0.004, squareness: 0.32 },
-                  { y: 0.342, rx: hp.browRx * 0.92, rz: hp.browRz * 0.94, offsetZ: -0.008, squareness: 0.34 },
-                  { y: 0.364, rx: hp.browRx * 0.76, rz: hp.browRz * 0.78, offsetZ: -0.006, squareness: 0.28 },
+                  { y: 0.268, rx: hp.browRx * 0.98, rz: hp.browRz * 0.98, offsetZ: -0.006, squareness: 0.28 },
+                  { y: 0.312, rx: hp.browRx * 0.92, rz: hp.browRz * 0.96, offsetZ: -0.01, squareness: 0.28 },
+                  { y: 0.336, rx: hp.browRx * 0.76, rz: hp.browRz * 0.8, offsetZ: -0.008, squareness: 0.22 },
                 ],
-                10,
+                14,
               ),
             ),
             hairMat,
           );
           flatTop.castShadow = true;
           headPivot.add(flatTop);
+          for (const s of [-1, 1]) {
+            const taper = new THREE.Mesh(this.box(0.014, 0.056, 0.022), hairMat);
+            taper.position.set(s * (hp.cheekRx + 0.001), 0.198, -0.01);
+            headPivot.add(taper);
+          }
         } else if (hairStyle === 'curly_afro') {
           if (hatStyle === 'none') {
             const puffs: Array<[number, number, number, number]> = [
-              [0, 0.33, 0.01, 0.135],
-              [-0.075, 0.31, -0.02, 0.095],
-              [0.075, 0.31, -0.02, 0.095],
-              [0, 0.305, 0.07, 0.1],
-              [-0.07, 0.31, 0.055, 0.09],
-              [0.07, 0.31, 0.055, 0.09],
+              [0, 0.305, 0.01, 0.135],
+              [-0.075, 0.285, -0.02, 0.095],
+              [0.075, 0.285, -0.02, 0.095],
+              [0, 0.28, 0.07, 0.1],
+              [-0.07, 0.285, 0.055, 0.09],
+              [0.07, 0.285, 0.055, 0.09],
             ];
             for (const [x, y, z, r] of puffs) {
               const puff = new THREE.Mesh(
-                this.getCachedGeo(`afro:${r}`, () => new THREE.DodecahedronGeometry(r, 0)),
+                this.getCachedGeo(`afro2:${r}`, () => new THREE.IcosahedronGeometry(r, 1)),
                 hairMat,
               );
               puff.position.set(x, y, z);
               headPivot.add(puff);
             }
           } else {
-            // When wearing a hat or beanie, puff hair around the temples & back collar below brim
             const rimCurls = new THREE.Mesh(
-              this.getCachedGeo(`afrorim:${hp.browRx.toFixed(3)}`, () =>
+              this.getCachedGeo(`afrorim2:${hp.browRx.toFixed(3)}`, () =>
                 createLoftedGeometry(
                   [
-                    { y: 0.215, rx: hp.cheekRx * 1.12, rz: hp.cheekRz * 0.95, offsetZ: 0.024, squareness: 0.16 },
-                    { y: 0.268, rx: hp.browRx * 1.18, rz: hp.browRz * 1.06, offsetZ: 0.012, squareness: 0.16 },
+                    { y: 0.19, rx: hp.cheekRx * 1.12, rz: hp.cheekRz * 0.95, offsetZ: 0.024, squareness: 0.16 },
+                    { y: 0.242, rx: hp.browRx * 1.18, rz: hp.browRz * 1.06, offsetZ: 0.012, squareness: 0.16 },
                   ],
-                  10,
+                  12,
                 ),
               ),
               hairMat,
@@ -1735,14 +1821,14 @@ export class CharacterLibrary {
           }
         } else if (hairStyle === 'side_part') {
           const leftBulk = new THREE.Mesh(
-            this.getCachedGeo(`sidepart:${hp.browRx.toFixed(3)}`, () =>
+            this.getCachedGeo(`sidepart2:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
                 [
-                  { y: 0.295, rx: hp.browRx * 0.98, rz: hp.browRz * 1.02, offsetX: -0.01, offsetZ: -0.008, squareness: 0.26 },
-                  { y: 0.34, rx: hp.browRx * 0.88, rz: hp.browRz * 0.94, offsetX: -0.016, offsetZ: -0.012, squareness: 0.24 },
-                  { y: 0.368, rx: hp.browRx * 0.64, rz: hp.browRz * 0.7, offsetX: -0.012, offsetZ: -0.008, squareness: 0.2 },
+                  { y: 0.268, rx: hp.browRx * 0.98, rz: hp.browRz * 1.02, offsetX: -0.01, offsetZ: -0.008, squareness: 0.24 },
+                  { y: 0.312, rx: hp.browRx * 0.88, rz: hp.browRz * 0.94, offsetX: -0.016, offsetZ: -0.012, squareness: 0.22 },
+                  { y: 0.34, rx: hp.browRx * 0.64, rz: hp.browRz * 0.7, offsetX: -0.012, offsetZ: -0.008, squareness: 0.18 },
                 ],
-                10,
+                12,
               ),
             ),
             hairMat,
@@ -1750,14 +1836,14 @@ export class CharacterLibrary {
           headPivot.add(leftBulk);
         } else if (hairStyle === 'bob_cut') {
           const bobDrape = new THREE.Mesh(
-            this.getCachedGeo(`bob:${hp.browRx.toFixed(3)}`, () =>
+            this.getCachedGeo(`bob2:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
                 [
-                  { y: 0.085, rx: hp.browRx * 1.12, rz: hp.browRz * 0.85, offsetZ: hp.browRz * 0.25, squareness: 0.26 },
-                  { y: 0.185, rx: hp.browRx * 1.16, rz: hp.browRz * 0.92, offsetZ: hp.browRz * 0.2, squareness: 0.26 },
-                  { y: 0.285, rx: hp.browRx * 1.08, rz: hp.browRz * 0.86, offsetZ: hp.browRz * 0.15, squareness: 0.24 },
+                  { y: 0.062, rx: hp.browRx * 1.12, rz: hp.browRz * 0.85, offsetZ: hp.browRz * 0.25, squareness: 0.26 },
+                  { y: 0.16, rx: hp.browRx * 1.16, rz: hp.browRz * 0.92, offsetZ: hp.browRz * 0.2, squareness: 0.26 },
+                  { y: 0.258, rx: hp.browRx * 1.08, rz: hp.browRz * 0.86, offsetZ: hp.browRz * 0.15, squareness: 0.24 },
                 ],
-                10,
+                12,
               ),
             ),
             hairMat,
@@ -1768,26 +1854,26 @@ export class CharacterLibrary {
             this.getLimbGeo('ponytail', 0.042, 0.056, 0.028, 0.22, 0.0, 0.2),
             hairMat,
           );
-          tail.position.set(0, 0.285, hp.browRz * 0.98);
+          tail.position.set(0, 0.258, hp.browRz * 0.98);
           tail.rotation.x = 0.42;
           headPivot.add(tail);
         } else if (hairStyle === 'top_bun' && hatStyle === 'none') {
           const bun = new THREE.Mesh(
-            this.getCachedGeo('bun', () => new THREE.SphereGeometry(0.068, 8, 7)),
+            this.getCachedGeo('bun', () => new THREE.SphereGeometry(0.068, 10, 8)),
             hairMat,
           );
-          bun.position.set(0, 0.385, 0.025);
+          bun.position.set(0, 0.355, 0.025);
           headPivot.add(bun);
         } else if (hairStyle === 'long_wavy') {
           const longDrape = new THREE.Mesh(
-            this.getCachedGeo(`longw:${hp.browRx.toFixed(3)}`, () =>
+            this.getCachedGeo(`longw2:${hp.browRx.toFixed(3)}`, () =>
               createLoftedGeometry(
                 [
-                  { y: 0.025, rx: hp.browRx * 1.18, rz: hp.browRz * 0.82, offsetZ: hp.browRz * 0.32, squareness: 0.24 },
-                  { y: 0.15, rx: hp.browRx * 1.16, rz: hp.browRz * 0.9, offsetZ: hp.browRz * 0.24, squareness: 0.24 },
-                  { y: 0.275, rx: hp.browRx * 1.08, rz: hp.browRz * 0.86, offsetZ: hp.browRz * 0.16, squareness: 0.24 },
+                  { y: 0.0, rx: hp.browRx * 1.18, rz: hp.browRz * 0.82, offsetZ: hp.browRz * 0.32, squareness: 0.24 },
+                  { y: 0.124, rx: hp.browRx * 1.16, rz: hp.browRz * 0.9, offsetZ: hp.browRz * 0.24, squareness: 0.24 },
+                  { y: 0.248, rx: hp.browRx * 1.08, rz: hp.browRz * 0.86, offsetZ: hp.browRz * 0.16, squareness: 0.24 },
                 ],
-                10,
+                12,
               ),
             ),
             hairMat,
@@ -1799,7 +1885,7 @@ export class CharacterLibrary {
               this.getLimbGeo('dread', 0.019, 0.021, 0.015, 0.16, 0.0, 0.16),
               hairMat,
             );
-            loc.position.set(dx, 0.285, hp.browRz * 0.86);
+            loc.position.set(dx, 0.258, hp.browRz * 0.86);
             loc.rotation.x = 0.16;
             headPivot.add(loc);
           }
@@ -1808,7 +1894,7 @@ export class CharacterLibrary {
               this.getLimbGeo('sdread', 0.018, 0.021, 0.015, 0.14, 0.0, 0.16),
               hairMat,
             );
-            sideLoc.position.set(s * (hp.browRx * 0.95), 0.285, 0.02);
+            sideLoc.position.set(s * (hp.browRx * 0.95), 0.258, 0.02);
             sideLoc.rotation.z = s * 0.08;
             headPivot.add(sideLoc);
           }
@@ -1824,27 +1910,27 @@ export class CharacterLibrary {
       const visorMat = this.colorMat(0x111317, 0.35, 0.2);
       const capGold = this.colorMat(0xf5c842, 0.26, 0.85);
       const crown = new THREE.Mesh(
-        this.getCachedGeo('polcap_crown', () =>
+        this.getCachedGeo('polcap_crown2', () =>
           createLoftedGeometry(
             [
-              { y: 0.28, rx: 0.118, rz: 0.126, squareness: 0.28 },
-              { y: 0.325, rx: 0.132, rz: 0.142, offsetZ: -0.008, squareness: 0.3 },
-              { y: 0.368, rx: 0.136, rz: 0.148, offsetZ: -0.012, squareness: 0.3 },
+              { y: 0.252, rx: 0.116, rz: 0.124, squareness: 0.28 },
+              { y: 0.296, rx: 0.13, rz: 0.14, offsetZ: -0.008, squareness: 0.3 },
+              { y: 0.338, rx: 0.134, rz: 0.146, offsetZ: -0.012, squareness: 0.3 },
             ],
-            10,
+            12,
           ),
         ),
         capMat,
       );
       headPivot.add(crown);
       const band = new THREE.Mesh(
-        this.getCachedGeo('polcap_band', () =>
+        this.getCachedGeo('polcap_band2', () =>
           createLoftedGeometry(
             [
+              { y: 0.24, rx: 0.118, rz: 0.126, squareness: 0.28 },
               { y: 0.268, rx: 0.12, rz: 0.128, squareness: 0.28 },
-              { y: 0.296, rx: 0.122, rz: 0.13, squareness: 0.28 },
             ],
-            10,
+            12,
           ),
         ),
         visorMat,
@@ -1852,13 +1938,13 @@ export class CharacterLibrary {
       headPivot.add(band);
       const visor = new THREE.Mesh(
         this.getCachedGeo('cap_curved_brim', () => {
-          const g = new THREE.CylinderGeometry(0.116, 0.126, 0.016, 10, 1, false, Math.PI * 0.65, Math.PI * 0.7);
+          const g = new THREE.CylinderGeometry(0.116, 0.126, 0.016, 12, 1, false, Math.PI * 0.65, Math.PI * 0.7);
           g.scale(0.95, 1, 1.38);
           return g;
         }),
         visorMat,
       );
-      visor.position.set(0, 0.272, -0.055);
+      visor.position.set(0, 0.244, -0.055);
       visor.rotation.x = 0.16;
       headPivot.add(visor);
       const badge = new THREE.Mesh(
@@ -1866,19 +1952,19 @@ export class CharacterLibrary {
         capGold,
       );
       badge.rotation.x = Math.PI * 0.5;
-      badge.position.set(0, 0.328, -0.142);
+      badge.position.set(0, 0.3, -0.14);
       headPivot.add(badge);
     } else if (hatStyle === 'cap_forward' || hatStyle === 'cap_backward') {
       const dir = hatStyle === 'cap_forward' ? -1 : 1;
       const dome = new THREE.Mesh(
-        this.getCachedGeo(`capdome:${hp.crownH}:${hp.browRx.toFixed(3)}`, () =>
+        this.getCachedGeo(`capdome2:${hp.crownH}:${hp.browRx.toFixed(3)}`, () =>
           createLoftedGeometry(
             [
-              { y: 0.27, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, offsetZ: 0.0, squareness: 0.26 },
-              { y: 0.318, rx: hp.browRx * 1.08, rz: hp.browRz * 1.08, offsetZ: 0.0, squareness: 0.24 },
+              { y: 0.244, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, offsetZ: 0.0, squareness: 0.26 },
+              { y: 0.292, rx: hp.browRx * 1.08, rz: hp.browRz * 1.08, offsetZ: 0.0, squareness: 0.24 },
               { y: hp.crownH + 0.042, rx: hp.browRx * 0.72, rz: hp.browRz * 0.74, offsetZ: 0.0, squareness: 0.18 },
             ],
-            10,
+            12,
           ),
         ),
         hatMat,
@@ -1892,34 +1978,34 @@ export class CharacterLibrary {
       button.position.set(0, hp.crownH + 0.045, 0);
       headPivot.add(button);
       const frontPatch = new THREE.Mesh(this.box(0.046, 0.024, 0.012), hatAccent);
-      frontPatch.position.set(0, 0.312, dir * (hp.browRz * 1.07));
+      frontPatch.position.set(0, 0.286, dir * (hp.browRz * 1.07));
       headPivot.add(frontPatch);
       const brim = new THREE.Mesh(
         this.getCachedGeo(`capbrim:${hp.browRx.toFixed(3)}`, () => {
-          const g = new THREE.CylinderGeometry(hp.browRx * 0.96, hp.browRx * 1.05, 0.014, 10, 1, false, Math.PI * 0.65, Math.PI * 0.7);
+          const g = new THREE.CylinderGeometry(hp.browRx * 0.96, hp.browRx * 1.05, 0.014, 12, 1, false, Math.PI * 0.65, Math.PI * 0.7);
           g.scale(0.95, 1, 1.32);
           return g;
         }),
         hatAccent,
       );
-      brim.position.set(0, 0.274, dir * 0.046);
+      brim.position.set(0, 0.248, dir * 0.046);
       brim.rotation.y = dir === -1 ? 0 : Math.PI;
       brim.rotation.x = dir * -0.1;
       headPivot.add(brim);
     } else if (hatStyle === 'beanie') {
       const dome = new THREE.Mesh(
-        this.getLimbGeo('beanie', hp.browRx * 0.72, hp.browRx * 1.05, hp.browRx * 1.08, 0.13, 0.39, 0.28),
+        this.getLimbGeo('beanie2', hp.browRx * 0.72, hp.browRx * 1.05, hp.browRx * 1.08, 0.13, 0.362, 0.28),
         hatMat,
       );
       headPivot.add(dome);
       const cuff = new THREE.Mesh(
-        this.getCachedGeo(`beaniecuff:${hp.browRx.toFixed(3)}`, () =>
+        this.getCachedGeo(`beaniecuff2:${hp.browRx.toFixed(3)}`, () =>
           createLoftedGeometry(
             [
-              { y: 0.262, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, squareness: 0.24 },
-              { y: 0.304, rx: hp.browRx * 1.11, rz: hp.browRz * 1.11, squareness: 0.24 },
+              { y: 0.236, rx: hp.browRx * 1.12, rz: hp.browRz * 1.12, squareness: 0.24 },
+              { y: 0.278, rx: hp.browRx * 1.11, rz: hp.browRz * 1.11, squareness: 0.24 },
             ],
-            10,
+            12,
           ),
         ),
         hatAccent,
@@ -1927,40 +2013,40 @@ export class CharacterLibrary {
       headPivot.add(cuff);
     } else if (hatStyle === 'fedora') {
       const brim = new THREE.Mesh(
-        this.getCachedGeo('fedbrim', () =>
+        this.getCachedGeo('fedbrim2', () =>
           createLoftedGeometry(
             [
-              { y: 0.285, rx: 0.165, rz: 0.18, squareness: 0.2 },
-              { y: 0.302, rx: 0.162, rz: 0.175, squareness: 0.2 },
+              { y: 0.258, rx: 0.165, rz: 0.18, squareness: 0.2 },
+              { y: 0.274, rx: 0.162, rz: 0.175, squareness: 0.2 },
             ],
-            12,
+            14,
           ),
         ),
         hatMat,
       );
       headPivot.add(brim);
       const crown = new THREE.Mesh(
-        this.getCachedGeo('fedcrown', () =>
+        this.getCachedGeo('fedcrown2', () =>
           createLoftedGeometry(
             [
-              { y: 0.295, rx: 0.108, rz: 0.122, squareness: 0.32 },
-              { y: 0.345, rx: 0.098, rz: 0.114, squareness: 0.3 },
-              { y: 0.388, rx: 0.086, rz: 0.102, squareness: 0.28 },
+              { y: 0.268, rx: 0.108, rz: 0.122, squareness: 0.32 },
+              { y: 0.318, rx: 0.098, rz: 0.114, squareness: 0.3 },
+              { y: 0.36, rx: 0.086, rz: 0.102, squareness: 0.28 },
             ],
-            10,
+            12,
           ),
         ),
         hatMat,
       );
       headPivot.add(crown);
       const ribbon = new THREE.Mesh(
-        this.getCachedGeo('fedrib', () =>
+        this.getCachedGeo('fedrib2', () =>
           createLoftedGeometry(
             [
-              { y: 0.302, rx: 0.111, rz: 0.125, squareness: 0.32 },
-              { y: 0.324, rx: 0.108, rz: 0.122, squareness: 0.32 },
+              { y: 0.275, rx: 0.111, rz: 0.125, squareness: 0.32 },
+              { y: 0.297, rx: 0.108, rz: 0.122, squareness: 0.32 },
             ],
-            10,
+            12,
           ),
         ),
         hatAccent,
@@ -1975,46 +2061,52 @@ export class CharacterLibrary {
     lensColor: number,
     hp: HeadProfile,
   ): THREE.Mesh {
-    const frameMat = this.colorMat(style === 'rave_shades' ? 0xf2f4f8 : 0x1a1c22, 0.3, 0.7);
-    const tintOpacity = style === 'reading' ? 0.16 : style === 'rave_shades' ? 0.32 : style === 'aviators' ? 0.28 : 0.56;
+    const frameMat = this.colorMat(style === 'rave_shades' ? 0x222633 : 0x1a1c22, 0.25, 0.78);
+    const tintOpacity = style === 'reading' ? 0.18 : style === 'rave_shades' ? 0.42 : style === 'aviators' ? 0.34 : 0.62;
     const lensMat = this.glassMat(lensColor, tintOpacity);
-    const zPos = -hp.cheekRz - 0.012;
-    const yPos = 0.201;
+    const zPos = -hp.cheekRz - 0.011;
+    const yPos = 0.178;
 
-    const bridge = new THREE.Mesh(this.box(0.028, 0.006, 0.008), frameMat);
-    bridge.position.set(0, yPos + 0.004, zPos);
+    const bridge = new THREE.Mesh(this.box(0.024, 0.005, 0.006), frameMat);
+    bridge.position.set(0, yPos + 0.005, zPos);
     headPivot.add(bridge);
 
-    const lensW = style === 'rave_shades' ? 0.076 : 0.062;
-    const lensH = style === 'aviators' ? 0.038 : style === 'reading' ? 0.026 : 0.032;
-    const lensCenterOffset = 0.046;
+    const lensW = style === 'rave_shades' ? 0.068 : 0.056;
+    const lensH = style === 'aviators' ? 0.036 : style === 'reading' ? 0.024 : 0.03;
+    const lensCenterOffset = 0.042;
     for (const s of [-1, 1]) {
       const lx = s * lensCenterOffset;
-      const topRim = new THREE.Mesh(this.box(lensW + 0.004, 0.0055, 0.009), frameMat);
+      const topRim = new THREE.Mesh(this.box(lensW + 0.005, 0.005, 0.007), frameMat);
       topRim.position.set(lx, yPos + lensH * 0.5 + 0.002, zPos);
       headPivot.add(topRim);
+
+      if (style === 'rave_shades' || style === 'reading') {
+        const botRim = new THREE.Mesh(this.box(lensW + 0.004, 0.004, 0.007), frameMat);
+        botRim.position.set(lx, yPos - lensH * 0.5 - 0.001, zPos);
+        headPivot.add(botRim);
+      }
 
       const outerEdgeX = s * (lensCenterOffset + lensW * 0.5);
       const templeEndX = s * (hp.cheekRx * 0.96);
       const midX = (outerEdgeX + templeEndX) * 0.5;
       const dx = templeEndX - outerEdgeX;
-      const dz = hp.cheekRz + 0.018;
+      const dz = hp.cheekRz + 0.016;
       const armLen = Math.hypot(dx, dz);
-      const templeArm = new THREE.Mesh(this.box(0.006, 0.006, armLen), frameMat);
+      const templeArm = new THREE.Mesh(this.box(0.005, 0.005, armLen), frameMat);
       templeArm.position.set(midX, yPos + 0.003, zPos + dz * 0.5);
       templeArm.rotation.y = Math.atan2(dx, dz);
       headPivot.add(templeArm);
     }
 
-    const lensGeo = this.getCachedGeo(`lenses:${style}:${hp.cheekRz.toFixed(3)}`, () => {
-      const gL = new THREE.BoxGeometry(lensW, lensH, 0.008);
+    const lensGeo = this.getCachedGeo(`lenses2:${style}:${hp.cheekRz.toFixed(3)}`, () => {
+      const gL = new THREE.BoxGeometry(lensW, lensH, 0.005);
       gL.translate(-lensCenterOffset, yPos, zPos);
-      const gR = new THREE.BoxGeometry(lensW, lensH, 0.008);
+      const gR = new THREE.BoxGeometry(lensW, lensH, 0.005);
       gR.translate(lensCenterOffset, yPos, zPos);
       const merged = mergeGeometries([gL, gR], false);
       gL.dispose();
       gR.dispose();
-      return merged ?? new THREE.BoxGeometry(0.15, lensH, 0.008);
+      return merged ?? new THREE.BoxGeometry(0.14, lensH, 0.005);
     });
     const lensesMesh = new THREE.Mesh(lensGeo, lensMat);
     lensesMesh.name = 'glasses-lenses';
@@ -2216,6 +2308,172 @@ export class CharacterLibrary {
     }
   }
 
+  public buildHeadAssembly(
+    targetParent: THREE.Object3D,
+    cfg: NPCAppearanceConfig,
+    bp: BuildProfile,
+    skipNeck = false,
+  ): {
+    setExpression: (expr: FacialExpression) => void;
+    setDetailLod: (dist: number) => void;
+    mergedGeos: THREE.BufferGeometry[];
+  } {
+    const faceShape: FaceShape = cfg.faceShape ?? resolveDefaultFaceShape(cfg, cfg.bodyBuild ?? resolveDefaultBuild(cfg));
+    const noseShape: NoseShape = cfg.noseShape ?? 'straight';
+    const facialHair: FacialHairStyle = cfg.facialHair ?? 'none';
+    const hairStyle: HairStyle = cfg.hairStyle ?? 'fade_short';
+    const hatStyle: HatStyle = cfg.hatStyle ?? (cfg.role === 'police' ? 'police_cap' : 'none');
+    const glassesStyle: GlassesStyle = cfg.glassesStyle ?? (cfg.hasShades ? 'shades' : 'none');
+    const age: AgeAppearance = cfg.ageAppearance ?? 'adult';
+    const irisTone: IrisTone = cfg.irisTone ?? 'dark_brown';
+
+    const skinMat = this.colorMat(cfg.skinColor, cfg.shirtless ? 0.68 : 0.74, 0.02);
+    const hairMat = this.colorMat(cfg.hairColor, 0.86, 0.04);
+
+    const headGroup = new THREE.Group();
+    headGroup.scale.setScalar(skipNeck ? 0.94 : 0.95);
+    targetParent.add(headGroup);
+
+    if (!skipNeck) {
+      const neck = new THREE.Mesh(
+        this.getLimbGeo('neck2', bp.neckR * 0.96, bp.neckR * 1.02, bp.neckR * 1.14, 0.095, 0.08, 0.12),
+        skinMat,
+      );
+      neck.rotation.x = -0.06;
+      headGroup.add(neck);
+    }
+
+    const headMesh = new THREE.Mesh(this.getHeadGeo(faceShape), skinMat);
+    headMesh.castShadow = true;
+    headGroup.add(headMesh);
+
+    const hp = HEAD_PROFILES[faceShape];
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(
+        this.getCachedGeo(`ear2:${s}`, () =>
+          createLoftedGeometry(
+            [
+              { y: -0.025, rx: 0.011, rz: 0.016, squareness: 0.18 },
+              { y: 0.0, rx: 0.015, rz: 0.021, squareness: 0.18 },
+              { y: 0.026, rx: 0.012, rz: 0.018, offsetZ: 0.004, squareness: 0.18 },
+            ],
+            8,
+          ),
+        ),
+        skinMat,
+      );
+      ear.position.set(s * (hp.cheekRx - 0.001), 0.168, 0.008);
+      ear.rotation.y = s * 0.34;
+      headGroup.add(ear);
+    }
+
+    const noseW = noseShape === 'broad' ? 0.02 : noseShape === 'sharp' ? 0.013 : 0.016;
+    const noseL = noseShape === 'sharp' ? 0.023 : noseShape === 'button' ? 0.015 : 0.019;
+    const noseGeo = this.getCachedGeo(`nose2:${noseShape}`, () =>
+      createLoftedGeometry(
+        [
+          { y: 0.138, rx: noseW, rz: noseL * 0.9, offsetZ: -noseL * 0.44, squareness: 0.22 },
+          { y: 0.164, rx: noseW * 0.72, rz: noseL * 0.65, offsetZ: -noseL * 0.24, squareness: 0.2 },
+          { y: 0.194, rx: noseW * 0.5, rz: noseL * 0.34, offsetZ: 0.002, squareness: 0.18 },
+        ],
+        8,
+      ),
+    );
+    const nose = new THREE.Mesh(noseGeo, skinMat);
+    nose.position.set(0, 0, -hp.cheekRz + 0.001);
+    headGroup.add(nose);
+
+    if (facialHair === 'full_beard') {
+      const beardBlock = new THREE.Mesh(
+        this.getCachedGeo(`beard3d2:${faceShape}`, () =>
+          createLoftedGeometry(
+            [
+              { y: 0.032, rx: hp.jawRx * 0.82, rz: hp.jawRz * 0.84, offsetZ: hp.chinForward - 0.004, squareness: 0.42 },
+              { y: 0.084, rx: hp.jawRx * 1.04, rz: hp.jawRz * 1.03, offsetZ: hp.chinForward * 0.7, squareness: 0.45 },
+              { y: 0.125, rx: hp.cheekRx * 0.94, rz: hp.cheekRz * 0.96, offsetZ: 0.002, squareness: 0.34 },
+            ],
+            12,
+          ),
+        ),
+        hairMat,
+      );
+      headGroup.add(beardBlock);
+    }
+
+    this.buildHairAndHat(headGroup, hairStyle, hatStyle, hp, hairMat, cfg.hatColor ?? cfg.jacketColor ?? 0x262b35);
+
+    if (cfg.headphoneColor !== undefined) {
+      const hpMat = this.colorMat(cfg.headphoneColor, 0.45, 0.3);
+      const cushionMat = this.colorMat(0x1b1d22, 0.78, 0.06);
+      const archR = hp.cheekRx + 0.022;
+      const band = new THREE.Mesh(
+        this.getCachedGeo(`hband:${archR.toFixed(3)}`, () => new THREE.TorusGeometry(archR, 0.014, 6, 16, Math.PI)),
+        hpMat,
+      );
+      band.position.set(0, 0.204, 0.01);
+      headGroup.add(band);
+      for (const s of [-1, 1]) {
+        const cup = new THREE.Mesh(
+          this.getCachedGeo('hcup', () => new THREE.CylinderGeometry(0.04, 0.04, 0.026, 10)),
+          hpMat,
+        );
+        cup.rotation.z = Math.PI * 0.5;
+        cup.position.set(s * (hp.cheekRx + 0.02), 0.172, 0.01);
+        headGroup.add(cup);
+        const pad = new THREE.Mesh(
+          this.getCachedGeo('hpad', () => new THREE.CylinderGeometry(0.034, 0.034, 0.012, 10)),
+          cushionMat,
+        );
+        pad.rotation.z = Math.PI * 0.5;
+        pad.position.set(s * (hp.cheekRx + 0.008), 0.172, 0.01);
+        headGroup.add(pad);
+      }
+    }
+
+    const eyeShapeIdx = cfg.specialId === 'mersad' ? 2 : cfg.specialId === 'sajjad' ? 1 : (cfg.id.length % 3);
+    const faceAtlasMat = this.getFaceAtlasMat({
+      skinColor: cfg.skinColor,
+      hairColor: cfg.hairColor,
+      facialHair,
+      age,
+      irisTone,
+      eyeShapeIdx,
+    });
+    const faceMesh = new THREE.Mesh(this.getFaceOverlayGeo(faceShape, 'neutral'), faceAtlasMat);
+    faceMesh.name = 'face-overlay';
+    headGroup.add(faceMesh);
+
+    let lensesMesh: THREE.Mesh | undefined;
+    if (glassesStyle !== 'none') {
+      lensesMesh = this.buildGlasses(headGroup, glassesStyle, cfg.shadesColor ?? 0x161a20, hp);
+      headGroup.add(lensesMesh);
+    }
+
+    const mergedGeos: THREE.BufferGeometry[] = [];
+    batchOpaquePivotToVertexColors(headGroup, this.vertexBodyMat, {
+      castShadow: true,
+      receiveShadow: true,
+      outMergedGeometries: mergedGeos,
+    });
+
+    let currentExpr: FacialExpression = 'neutral';
+    let lastLodFar: boolean | null = null;
+    const setExpression = (expr: FacialExpression) => {
+      if (currentExpr === expr) return;
+      currentExpr = expr;
+      faceMesh.geometry = this.getFaceOverlayGeo(faceShape, expr);
+    };
+    const setDetailLod = (dist: number) => {
+      const farFace = dist > 26;
+      if (lastLodFar !== farFace) {
+        lastLodFar = farFace;
+        faceMesh.visible = !farFace;
+        if (lensesMesh) lensesMesh.visible = !farFace;
+      }
+    };
+    return { setExpression, setDetailLod, mergedGeos };
+  }
+
   public dispose(): void {
     for (const d of this.trackedDisposables) {
       d.dispose();
@@ -2227,7 +2485,7 @@ export class CharacterLibrary {
   }
 }
 
-function resolveDefaultBuild(cfg: NPCAppearanceConfig): BodyBuild {
+export function resolveDefaultBuild(cfg: NPCAppearanceConfig): BodyBuild {
   if (cfg.specialId === 'sajjad') return 'muscular';
   if (cfg.specialId === 'amir') return 'athletic';
   if (cfg.specialId === 'mersad') return 'slim';
@@ -2238,7 +2496,7 @@ function resolveDefaultBuild(cfg: NPCAppearanceConfig): BodyBuild {
   return 'average';
 }
 
-function resolveDefaultFaceShape(cfg: NPCAppearanceConfig, build: BodyBuild): FaceShape {
+export function resolveDefaultFaceShape(cfg: NPCAppearanceConfig, build: BodyBuild): FaceShape {
   if (cfg.specialId === 'amir') return 'angular';
   if (cfg.specialId === 'mersad') return 'oval';
   if (cfg.specialId === 'sajjad') return 'square';
@@ -2248,7 +2506,7 @@ function resolveDefaultFaceShape(cfg: NPCAppearanceConfig, build: BodyBuild): Fa
   return 'round';
 }
 
-function resolveDefaultTopStyle(cfg: NPCAppearanceConfig): TopStyle {
+export function resolveDefaultTopStyle(cfg: NPCAppearanceConfig): TopStyle {
   if (cfg.shirtless) return 'shirtless';
   if (cfg.role === 'police') return 'police_uniform';
   if (cfg.specialId === 'mersad') return 'party_shirt';
@@ -2256,7 +2514,7 @@ function resolveDefaultTopStyle(cfg: NPCAppearanceConfig): TopStyle {
   return 'tshirt';
 }
 
-function resolveDefaultBottomStyle(cfg: NPCAppearanceConfig): BottomStyle {
+export function resolveDefaultBottomStyle(cfg: NPCAppearanceConfig): BottomStyle {
   if (cfg.specialId === 'sajjad') return 'shorts';
   if (cfg.role === 'police') return 'trousers';
   return 'jeans';

@@ -8,7 +8,42 @@ export type TimePhase = 'DAY' | 'EVENING' | 'NIGHT';
 
 export type SurfaceType = 'ASPHALT' | 'SIDEWALK' | 'GRASS' | 'PLAZA' | 'PROP' | 'INDOOR';
 
-export type MovementState = 'IDLE' | 'WALK' | 'SPRINT' | 'AIR';
+export type MovementState =
+  | 'IDLE'
+  | 'START'
+  | 'WALK'
+  | 'RUN'
+  | 'SPRINT'
+  | 'STOP'
+  | 'STRAFE_L'
+  | 'STRAFE_R'
+  | 'WALK_BACK'
+  | 'TURN_L'
+  | 'TURN_R'
+  | 'JUMP'
+  | 'FALL'
+  | 'LAND'
+  | 'HIT'
+  | 'DEAD';
+
+export type BindableAction =
+  | 'forward'
+  | 'backward'
+  | 'left'
+  | 'right'
+  | 'sprint'
+  | 'walkToggle'
+  | 'jump'
+  | 'interact'
+  | 'vehicle'
+  | 'reload'
+  | 'weaponWheel'
+  | 'map'
+  | 'inventory'
+  | 'companion'
+  | 'fullscreen';
+
+export type KeybindMap = Record<BindableAction, string>;
 
 export type DistrictKind =
   | 'downtown'
@@ -28,6 +63,7 @@ export interface GameSettings {
   touchControls: TouchControlsMode;
   timeOfDay: TimeOfDayMode;
   showPerfHud: boolean;
+  keybinds?: Partial<KeybindMap>;
 }
 
 export interface BoxColliderSpec {

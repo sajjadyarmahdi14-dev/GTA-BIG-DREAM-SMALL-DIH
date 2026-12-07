@@ -227,10 +227,15 @@ export class VehicleManager {
     return stepVehiclePhysics(v, input, dt, this.physics, exclude, (otherHandle, pushX, pushZ, speed) => {
       const other = this.vehicleByCollider.get(otherHandle);
       if (!other || other === v) return;
-      // Transfer arcade momentum nudge to parked/traffic vehicle if clear behind it
-      const transfer = Math.min(10, speed * (v.spec.massFactor / other.spec.massFactor) * 0.55);
+      // Transfer arcade momentum nudge & crisp separation to parked/traffic vehicle
+      const transfer = Math.min(12, speed * (v.spec.massFactor / other.spec.massFactor) * 0.65);
       other.velX += pushX * transfer;
       other.velZ += pushZ * transfer;
+      other.x += pushX * 0.08;
+      other.z += pushZ * 0.08;
+      other.heaveVel -= Math.min(0.6, speed * 0.08);
+      v.heaveVel -= Math.min(0.6, speed * 0.06);
+      other.syncTransforms();
     });
   }
 

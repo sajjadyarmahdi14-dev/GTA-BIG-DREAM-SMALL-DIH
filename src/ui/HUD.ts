@@ -35,7 +35,10 @@ export class HUD {
   private promptActivityText: HTMLElement;
   private talkPrompt: HTMLButtonElement;
   private promptTalkName: HTMLElement;
+  private weaponsBtn: HTMLButtonElement;
+  private mapBtn: HTMLButtonElement;
   private packBtn: HTMLButtonElement;
+  private fullscreenBtn: HTMLButtonElement;
   private muteBtn: HTMLButtonElement;
   private transitionCurtain: HTMLElement;
   private wantedRow: HTMLElement;
@@ -61,6 +64,7 @@ export class HUD {
   private lastWantedKey = '';
   private lastBarkKey = '';
   private lastMutedState = false;
+  private lastFsActive: boolean | null = null;
   private transitionTimeoutId: number | null = null;
   private lastDrivingMode = false;
   private pointerLocked = false;
@@ -71,6 +75,9 @@ export class HUD {
     onTalkPromptClick?: () => void,
     onPackClick?: () => void,
     onMuteClick?: () => void,
+    onMapClick?: () => void,
+    onWeaponsClick?: () => void,
+    onFullscreenClick?: () => void,
   ) {
     this.hudRoot = this.requireEl('hud');
     this.moneyEl = this.requireEl('hud-money');
@@ -112,9 +119,24 @@ export class HUD {
       this.activityPrompt.addEventListener('click', onTalkPromptClick);
     }
 
+    this.weaponsBtn = this.requireEl('btn-hud-weapons') as HTMLButtonElement;
+    if (onWeaponsClick) {
+      this.weaponsBtn.addEventListener('click', onWeaponsClick);
+    }
+
+    this.mapBtn = this.requireEl('btn-hud-map') as HTMLButtonElement;
+    if (onMapClick) {
+      this.mapBtn.addEventListener('click', onMapClick);
+    }
+
     this.packBtn = this.requireEl('btn-hud-pack') as HTMLButtonElement;
     if (onPackClick) {
       this.packBtn.addEventListener('click', onPackClick);
+    }
+
+    this.fullscreenBtn = this.requireEl('btn-hud-fs') as HTMLButtonElement;
+    if (onFullscreenClick) {
+      this.fullscreenBtn.addEventListener('click', onFullscreenClick);
     }
 
     this.muteBtn = this.requireEl('btn-hud-mute') as HTMLButtonElement;
@@ -176,12 +198,14 @@ export class HUD {
       this.controlsBanner.innerHTML =
         `<span>${lookHint}</span><span class="sep">•</span>` +
         `<span><b>WASD</b> Move</span><span class="sep">•</span>` +
-        `<span><b>Shift</b> Sprint</span><span class="sep">•</span>` +
-        `<span><b>E</b> Enter / Talk</span><span class="sep">•</span>` +
-        `<span><b>I</b> Pack</span><span class="sep">•</span>` +
-        `<span><b>Q/Click</b> Punch</span><span class="sep">•</span>` +
-        `<span><b>G</b> Companion</span><span class="sep">•</span>` +
-        `<span><b>F</b> Enter Car</span><span class="sep">•</span>` +
+        `<span><b>RMB</b> Aim</span><span class="sep">•</span>` +
+        `<span><b>LMB</b> Fire/Hit</span><span class="sep">•</span>` +
+        `<span><b>R</b> Reload</span><span class="sep">•</span>` +
+        `<span><b>Tab</b> Wpn</span><span class="sep">•</span>` +
+        `<span><b>M</b> Map</span><span class="sep">•</span>` +
+        `<span><b>E</b> Interact</span><span class="sep">•</span>` +
+        `<span><b>F</b> Car</span><span class="sep">•</span>` +
+        `<span><b>H</b> Fullscr</span><span class="sep">•</span>` +
         `<span><b>Esc</b> Pause</span>`;
     }
   }
@@ -227,6 +251,13 @@ export class HUD {
     this.lastMutedState = muted;
     this.muteBtn.textContent = muted ? 'MUTED' : 'AUDIO ON';
     this.muteBtn.classList.toggle('is-muted', muted);
+  }
+
+  public setFullscreenState(active: boolean, supported: boolean): void {
+    if (this.lastFsActive === active) return;
+    this.lastFsActive = active;
+    this.fullscreenBtn.textContent = active ? 'EXIT FS (H)' : supported ? 'FULLSCREEN' : 'VIEW FIT';
+    this.fullscreenBtn.classList.toggle('is-fs-active', active);
   }
 
   public flashTransition(holdMs = 240): void {

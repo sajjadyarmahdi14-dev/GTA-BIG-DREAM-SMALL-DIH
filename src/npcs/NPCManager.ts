@@ -31,6 +31,10 @@ export interface NPCTalkCandidate {
 export interface NPCFrameEvents {
   playerHitDamage: number;
   playerHitByCop: boolean;
+  attackerX?: number;
+  attackerZ?: number;
+  playerPushX?: number;
+  playerPushZ?: number;
 }
 
 const PEDESTRIAN_FIRST_NAMES = [
@@ -601,6 +605,47 @@ export class NPCManager {
     return best;
   }
 
+  public findBulletHit(
+    originX: number,
+    originY: number,
+    originZ: number,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    maxDist: number,
+  ): { npc: NPCEntity; distance: number; isHeadshot: boolean } | null {
+    let bestNpc: NPCEntity | null = null;
+    let bestT = maxDist;
+    let bestHead = false;
+
+    for (const npc of this.npcs) {
+      if (!npc.isAlive() || npc.state === 'RidingVehicle') continue;
+      const hitRadius = npc.isCompanion ? 0.42 : 0.48;
+      // Vector from ray origin to NPC horizontal center
+      const ocX = npc.x - originX;
+      const ocZ = npc.z - originZ;
+      const proj = ocX * dirX + (npc.y - originY) * dirY + ocZ * dirZ;
+      if (proj < 0.25 || proj > bestT) continue;
+
+      const closestX = originX + dirX * proj;
+      const closestY = originY + dirY * proj;
+      const closestZ = originZ + dirZ * proj;
+
+      const dHoriz = Math.hypot(closestX - npc.x, closestZ - npc.z);
+      if (dHoriz > hitRadius) continue;
+
+      const feetY = npc.feetY;
+      const topY = feetY + 1.82 * (npc.spec.appearance.heightScale || 1);
+      if (closestY < feetY - 0.1 || closestY > topY + 0.12) continue;
+
+      bestT = proj;
+      bestNpc = npc;
+      bestHead = closestY >= topY - 0.36;
+    }
+
+    return bestNpc ? { npc: bestNpc, distance: bestT, isHeadshot: bestHead } : null;
+  }
+
   public notifyViolenceAt(x: number, z: number, offenderIsPlayer: boolean, radius = 20): void {
     for (const npc of this.npcs) {
       if (!npc.isAlive() || npc.state === 'RidingVehicle' || npc.isCompanion) continue;
@@ -734,6 +779,10 @@ export class NPCManager {
     }
     let playerHitDamage = 0;
     let playerHitByCop = false;
+    let attackerX: number | undefined;
+    let attackerZ: number | undefined;
+    let playerPushX = 0;
+    let playerPushZ = 0;
 
     // Periodic ambient pedestrian chatter
     this.chatCheckTimer -= dt;
@@ -754,35 +803,44 @@ export class NPCManager {
       this.streamRegionalPedestrians(playerX, playerZ, timePhase);
     }
 
-    // Check speeding vehicle proximity & physical vehicle impacts
+    // Check speeding vehicle OBB footprints & realistic physical vehicle impacts
     for (const v of vehicles) {
       const speed = Math.abs(v.speed);
-      if (speed < 3.6) continue;
+      if (speed < 2.2) continue;
       const fwdX = -Math.sin(v.yaw);
       const fwdZ = -Math.cos(v.yaw);
+      const rightX = Math.cos(v.yaw);
+      const rightZ = -Math.sin(v.yaw);
+      const halfL = v.spec.halfLength + NPC_CAPSULE_RADIUS + 0.08;
+      const halfW = v.spec.halfWidth + NPC_CAPSULE_RADIUS + 0.06;
 
       for (const npc of this.npcs) {
         if (!npc.isAlive() || npc.state === 'RidingVehicle' || npc.state === 'EnteringVehicle') continue;
-        // Companion shouldn't flee player's car while approaching to board!
         if (npc.isCompanion && v.occupied) continue;
 
         const dx = npc.x - v.x;
         const dz = npc.z - v.z;
-        const dist = Math.hypot(dx, dz);
+        if (Math.abs(dx) > halfL + 7.5 && Math.abs(dz) > halfL + 7.5) continue;
+        if (Math.abs(npc.feetY - v.y) > 2.1) continue;
 
-        if (dist < 1.85 && speed > 4.5) {
-          const dmg = Math.min(95, Math.round(speed * 5.2));
+        const localFwd = dx * fwdX + dz * fwdZ;
+        const localSide = dx * rightX + dz * rightZ;
+
+        if (Math.abs(localFwd) <= halfL && Math.abs(localSide) <= halfW && speed > 2.6) {
+          const dmg = speed > 3.6 ? Math.min(95, Math.round(speed * 5.2)) : 4;
           npc.takeDamage(dmg, v.x, v.z, v.occupied, v.occupied ? 'player' : 'traffic');
+          const pushSign = localSide >= 0 ? 1 : -1;
+          npc.vx = fwdX * speed * 0.62 + rightX * pushSign * Math.min(6.5, speed * 0.45);
+          npc.vz = fwdZ * speed * 0.62 + rightZ * pushSign * Math.min(6.5, speed * 0.45);
+          npc.vy = Math.max(npc.vy, speed > 7 ? 3.8 : 1.6);
+          npc.y += 0.08;
+          npc.displaceSafe(rightX * pushSign * 0.42 + fwdX * 0.22, rightZ * pushSign * 0.42 + fwdZ * 0.22, this.physics);
           this.onVehicleStruckNpc?.(npc, v, v.occupied);
           continue;
         }
 
-        if (dist < 7.5 && speed > 6.2 && !npc.isCompanion && npc.spec.role !== 'police') {
-          const rightX = Math.cos(v.yaw);
-          const rightZ = -Math.sin(v.yaw);
-          const fwdDist = dx * fwdX + dz * fwdZ;
-          const sideDist = Math.abs(dx * rightX + dz * rightZ);
-          if (fwdDist > 0.5 && fwdDist < 7.5 && sideDist < 3.1 && npc.state !== 'Fleeing' && npc.state !== 'Combat') {
+        if (localFwd > 0.5 && localFwd < halfL + 6.5 && Math.abs(localSide) < halfW + 2.2 && speed > 6.2 && !npc.isCompanion && npc.spec.role !== 'police') {
+          if (npc.state !== 'Fleeing' && npc.state !== 'Combat') {
             if (npc.spec.role === 'special') {
               npc.state = 'Reacting';
               npc.stateTimer = 1.6;
@@ -926,6 +984,8 @@ export class NPCManager {
             npc.punchCooldown = npc.spec.role === 'police' ? 1.05 : 1.35;
             playerHitDamage += npc.spec.specialId === 'sajjad' ? 14 : npc.spec.role === 'police' ? 11 : 8;
             if (npc.spec.role === 'police') playerHitByCop = true;
+            attackerX = npc.x;
+            attackerZ = npc.z;
           }
         }
       } else if (npc.state === 'Fleeing') {
@@ -1036,13 +1096,11 @@ export class NPCManager {
           npc.pickNewWanderTarget();
         }
       } else {
-        // Idle
-        npc.vx = THREE.MathUtils.lerp(npc.vx, 0, Math.min(1, stepDt * 8));
-        npc.vz = THREE.MathUtils.lerp(npc.vz, 0, Math.min(1, stepDt * 8));
-        if (distToPlayer < 4.5 && !playerInVehicle) {
+        // Idle / Reacting settle with knockback & gravity physics
+        if (distToPlayer < 4.5 && !playerInVehicle && npc.state === 'Idle') {
           npc.faceTowards(playerX, playerZ, stepDt, 3.5);
         }
-        npc.syncVisualPosition();
+        npc.stepIdleSettle(stepDt, this.physics);
         if (npc.stateTimer <= 0) {
           npc.state = 'Wandering';
           npc.pickNewWanderTarget();
@@ -1054,7 +1112,50 @@ export class NPCManager {
       }
     }
 
-    return { playerHitDamage, playerHitByCop };
+    // Soft mutual shoulder resolution: Player <-> NPCs and idle/moving NPC <-> NPC within local bubble
+    const activeNearby: NPCEntity[] = [];
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      if (!n.isAlive() || n.state === 'RidingVehicle' || n.state === 'Sitting') continue;
+      const dSq = (n.x - playerX) * (n.x - playerX) + (n.z - playerZ) * (n.z - playerZ);
+      if (dSq < 34 * 34) {
+        activeNearby.push(n);
+        if (!playerInVehicle && dSq < 0.66 * 0.66 && Math.abs(n.y - playerY) < 1.6) {
+          const pd = Math.sqrt(dSq);
+          const minDist = 0.64;
+          const overlap = minDist - pd;
+          if (overlap > 0.002) {
+            const nx = pd > 0.001 ? (playerX - n.x) / pd : 1;
+            const nz = pd > 0.001 ? (playerZ - n.z) / pd : 0;
+            // Subtle right-hand shoulder tangent slip prevents head-on pedestrian deadlocks
+            const tx = -nz * 0.24;
+            const tz = nx * 0.24;
+            playerPushX += (nx + tx) * overlap * 0.34;
+            playerPushZ += (nz + tz) * overlap * 0.34;
+            n.displaceSafe(-(nx - tx) * overlap * 0.66, -(nz - tz) * overlap * 0.66, this.physics);
+          }
+        }
+      }
+    }
+    for (let i = 0; i < activeNearby.length; i++) {
+      const a = activeNearby[i];
+      for (let j = i + 1; j < activeNearby.length; j++) {
+        const b = activeNearby[j];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < 0.62 * 0.62 && Math.abs(b.y - a.y) < 1.5) {
+          const d = Math.sqrt(dSq);
+          const nx = d > 0.001 ? dx / d : 1;
+          const nz = d > 0.001 ? dz / d : 0;
+          const push = (0.62 - d) * 0.45;
+          a.displaceSafe(-nx * push, -nz * push, this.physics);
+          b.displaceSafe(nx * push, nz * push, this.physics);
+        }
+      }
+    }
+
+    return { playerHitDamage, playerHitByCop, attackerX, attackerZ, playerPushX, playerPushZ };
   }
 
   private triggerAmbientPedestrianInteraction(playerX: number, playerZ: number): void {

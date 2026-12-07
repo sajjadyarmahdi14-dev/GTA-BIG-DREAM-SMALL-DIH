@@ -266,6 +266,13 @@ export class TrafficManager {
     playerInVehicle: boolean,
     playerColliderHandle: number,
     timePhase: TimePhase = 'DAY',
+    onBumpPlayer?: (
+      pushVx: number,
+      pushVz: number,
+      impactSpeed: number,
+      depenX: number,
+      depenZ: number,
+    ) => void,
   ): void {
     const allVehicles = this.vehicleManager.getAllVehicles();
 
@@ -384,13 +391,61 @@ export class TrafficManager {
         exclude.add(playerColliderHandle);
       }
 
+      let bumpedThisStep = false;
       stepVehiclePhysics(
         v,
         { throttle, steer, handbrake, boost: false },
         dt,
         this.physics,
         exclude,
+        (hitHandle, pushX, pushZ, impact) => {
+          if (!playerInVehicle && hitHandle === playerColliderHandle && impact > 1.8) {
+            bumpedThisStep = true;
+            const knockScale = Math.min(11.5, impact * 0.88);
+            const pushVx = pushX * knockScale + v.velX * 0.42;
+            const pushVz = pushZ * knockScale + v.velZ * 0.42;
+            onBumpPlayer?.(pushVx, pushVz, impact, pushX * 0.16, pushZ * 0.16);
+          }
+        },
       );
+
+      // Post-sweep OBB overlap guard so fast turning/braking traffic cars never clip inside an on-foot player
+      if (!playerInVehicle && !bumpedThisStep && Math.abs(v.y - (playerPos.y - 0.9)) < 1.9) {
+        const pdx = playerPos.x - v.x;
+        const pdz = playerPos.z - v.z;
+        const halfL = v.spec.halfLength + 0.36;
+        const halfW = v.spec.halfWidth + 0.36;
+        if (Math.abs(pdx) < halfL + 1.0 && Math.abs(pdz) < halfL + 1.0) {
+          const nfx = -Math.sin(v.yaw);
+          const nfz = -Math.cos(v.yaw);
+          const nrx = Math.cos(v.yaw);
+          const nrz = -Math.sin(v.yaw);
+          const localFwd = pdx * nfx + pdz * nfz;
+          const localSide = pdx * nrx + pdz * nrz;
+          const penFwd = halfL - Math.abs(localFwd);
+          const penSide = halfW - Math.abs(localSide);
+          if (penFwd > 0 && penSide > 0) {
+            let ux = 0;
+            let uz = 0;
+            let pen = 0;
+            if (penSide < penFwd) {
+              const s = localSide >= 0 ? 1 : -1;
+              ux = nrx * s;
+              uz = nrz * s;
+              pen = penSide + 0.04;
+            } else {
+              const f = localFwd >= 0 ? 1 : -1;
+              ux = nfx * f;
+              uz = nfz * f;
+              pen = penFwd + 0.04;
+            }
+            const carSpeed = Math.abs(v.speed);
+            const pushVx = carSpeed > 1.8 ? ux * Math.min(9.5, carSpeed * 0.72) + v.velX * 0.38 : 0;
+            const pushVz = carSpeed > 1.8 ? uz * Math.min(9.5, carSpeed * 0.72) + v.velZ * 0.38 : 0;
+            onBumpPlayer?.(pushVx, pushVz, carSpeed, ux * pen, uz * pen);
+          }
+        }
+      }
     }
   }
 }

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { TimePhase, WorldBlueprint } from '../core/Types.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
-import { CharacterLibrary, type RigBuildResult } from '../characters/CharacterGeometryLib.ts';
+import type { RigBuildResult } from '../characters/CharacterGeometryLib.ts';
+import { NPCAppearanceBuilder } from '../npcs/NPCAppearance.ts';
 import { SIDEWALK_TOP_Y } from '../world/WorldMapData.ts';
 import { InteriorBuilder, type InteriorBuildResult } from './InteriorBuilder.ts';
 import { ENTERABLE_BUILDINGS, INTERIOR_ORIGIN } from './InteriorCatalog.ts';
@@ -41,7 +42,7 @@ export class InteriorManager {
 
   private activeBuild: InteriorBuildResult | null = null;
   private activeNpcs: InteriorNpcRuntime[] = [];
-  private npcLib: CharacterLibrary | null = null;
+  private npcBuilder: NPCAppearanceBuilder | null = null;
   private animTime = 0;
 
   private exteriorReturn: { x: number; y: number; z: number; yaw: number } | null = null;
@@ -209,8 +210,8 @@ export class InteriorManager {
       yaw: build.def.outwardYaw,
     };
 
-    if (!this.npcLib) {
-      this.npcLib = new CharacterLibrary();
+    if (!this.npcBuilder) {
+      this.npcBuilder = new NPCAppearanceBuilder();
     }
 
     const isEveningOrNight = timePhase === 'EVENING' || timePhase === 'NIGHT';
@@ -226,7 +227,7 @@ export class InteriorManager {
       if (s.requiresNightOrEvening && !isEveningOrNight && !s.requiresMissionActive && !missionM9MersadOverride) {
         continue;
       }
-      const rig = this.npcLib.buildHumanoidRig(bp.appearance);
+      const rig = this.npcBuilder.build(bp.appearance);
       const wx = INTERIOR_ORIGIN.x + s.localX;
       const wy = INTERIOR_ORIGIN.y + s.localY;
       const wz = INTERIOR_ORIGIN.z + s.localZ;
@@ -292,7 +293,52 @@ export class InteriorManager {
     for (let i = 0; i < this.activeNpcs.length; i++) {
       const n = this.activeNpcs[i];
       const r = n.rig;
-      if (n.talking || (activeTalkingNpcId && n.spec.id === activeTalkingNpcId)) {
+      const isTalking = n.talking || (activeTalkingNpcId && n.spec.id === activeTalkingNpcId);
+
+      if (r.skeletal) {
+        if (isTalking) {
+          const dx = playerX - n.worldX;
+          const dz = playerZ - n.worldZ;
+          r.root.rotation.y = Math.atan2(-dx, -dz);
+          r.setExpression('happy');
+          r.skeletal.playLocomotion(
+            n.spec.behavior === 'sitting'
+              ? 'sit'
+              : n.spec.specialId === 'amir'
+                ? 'npc_amir_idle'
+                : 'idle',
+            0.16,
+            1.0,
+          );
+        } else {
+          r.root.rotation.y = n.baseYaw;
+          if (n.spec.behavior === 'sitting') {
+            r.setExpression('happy');
+            r.skeletal.playLocomotion('sit', 0.16, 1.0);
+          } else if (n.spec.behavior === 'dancing') {
+            r.setExpression('happy');
+            r.skeletal.playLocomotion(
+              n.spec.specialId === 'mersad' ? 'npc_mersad_idle' : 'dance',
+              0.16,
+              1.05,
+            );
+          } else if (n.spec.behavior === 'workout') {
+            r.setExpression('angry');
+            r.skeletal.playLocomotion(
+              n.spec.specialId === 'sajjad' ? 'npc_sajjad_flex' : 'weights',
+              0.16,
+              1.0,
+            );
+          } else {
+            r.setExpression(n.spec.behavior === 'chatting' ? 'happy' : 'neutral');
+            r.skeletal.playLocomotion('idle', 0.2, 1.0);
+          }
+        }
+        r.skeletal.updateMixer(dt);
+        continue;
+      }
+
+      if (isTalking) {
         const dx = playerX - n.worldX;
         const dz = playerZ - n.worldZ;
         r.root.rotation.y = Math.atan2(-dx, -dz);
@@ -517,7 +563,7 @@ export class InteriorManager {
     for (const m of this.lockboxResources.mats) m.dispose();
     this.lockboxResources.geos = [];
     this.lockboxResources.mats = [];
-    this.npcLib?.dispose();
-    this.npcLib = null;
+    this.npcBuilder?.dispose();
+    this.npcBuilder = null;
   }
 }

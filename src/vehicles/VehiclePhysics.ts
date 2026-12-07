@@ -14,6 +14,20 @@ export interface VehicleStepOutcome {
   hitColliderHandle: number | null;
 }
 
+function nfx_dir(yaw: number): number {
+  return -Math.sin(yaw);
+}
+
+function nfz_dir(yaw: number): number {
+  return -Math.cos(yaw);
+}
+
+function lerpYawFallback(a: number, b: number, t: number): number {
+  let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
 export function stepVehiclePhysics(
   vehicle: Vehicle,
   input: DrivingInput,
@@ -91,12 +105,12 @@ export function stepVehiclePhysics(
   const targetSteer = input.steer * spec.maxSteerAngle;
   vehicle.steerAngle = THREE.MathUtils.lerp(vehicle.steerAngle, targetSteer, Math.min(1, dt * 11));
 
-  // Speed-dependent steering authority (no spinning in place, gentler at top speed)
+  // Speed-dependent steering authority (smooth turn-in at low speed, stable damping at highway speed)
   const absSpeed = Math.abs(forwardSpeed);
-  const minMoveFactor = Math.min(1, absSpeed / 2.8);
-  const highSpeedDamp = 1.0 - Math.min(0.42, (absSpeed / spec.topSpeed) * 0.38);
+  const minMoveFactor = Math.min(1, absSpeed / 2.0);
+  const highSpeedDamp = 1.0 - Math.min(0.45, (absSpeed / spec.topSpeed) * 0.4);
   const reverseSign = forwardSpeed >= -0.05 ? 1 : -1;
-  const handbrakeTurnBoost = input.handbrake && absSpeed > 4 ? 1.35 : 1.0;
+  const handbrakeTurnBoost = input.handbrake && absSpeed > 4 ? 1.38 : 1.0;
 
   const yawDelta =
     input.steer *
@@ -106,7 +120,30 @@ export function stepVehiclePhysics(
     handbrakeTurnBoost *
     reverseSign *
     dt;
+  const prevYaw = vehicle.yaw;
   vehicle.yaw += yawDelta;
+
+  // Sweep guard if rotating long chassis into an adjacent wall/prop while cornering tightly
+  if (Math.abs(yawDelta) > 0.0005) {
+    const rotSweepY = vehicle.y + 0.42 + (spec.halfHeight - 0.14);
+    const rotHalfH = Math.max(0.28, spec.halfHeight - 0.14);
+    const overlapProbe = physics.castBoxShape(
+      { x: vehicle.x, y: rotSweepY, z: vehicle.z },
+      vehicle.yaw,
+      { x: nfx_dir(vehicle.yaw), y: 0, z: nfz_dir(vehicle.yaw) },
+      spec.halfWidth * 0.94,
+      rotHalfH,
+      spec.halfLength * 0.94,
+      0.015,
+      excludeHandles,
+    );
+    if (overlapProbe && overlapProbe.timeOfImpact <= 0.003 && Math.abs(overlapProbe.normalY) < 0.6) {
+      const nLen = Math.hypot(overlapProbe.normalX, overlapProbe.normalZ) || 1;
+      vehicle.x += (overlapProbe.normalX / nLen) * 0.045;
+      vehicle.z += (overlapProbe.normalZ / nLen) * 0.045;
+      vehicle.yaw = lerpYawFallback(prevYaw, vehicle.yaw, 0.35);
+    }
+  }
 
   // Update basis after yaw change for lateral grip / drift calculation
   const nfx = -Math.sin(vehicle.yaw);
@@ -162,7 +199,16 @@ export function stepVehiclePhysics(
         break;
       }
 
-      // Move up to contact margin
+      // Move up to contact margin (or gently depenetrate if already flush-touching)
+      const nx = hit.normalX;
+      const nz = hit.normalZ;
+      const nLen = Math.hypot(nx, nz) || 1;
+      const unx = nx / nLen;
+      const unz = nz / nLen;
+      if (hit.timeOfImpact <= 0.002) {
+        vehicle.x += unx * 0.035;
+        vehicle.z += unz * 0.035;
+      }
       const safeDist = Math.max(0, hit.timeOfImpact - 0.015);
       const frac = safeDist / iterLen;
       vehicle.x += dx * frac;
@@ -171,11 +217,6 @@ export function stepVehiclePhysics(
       // Slide remaining delta along obstacle normal
       let remX = dx * (1 - frac);
       let remZ = dz * (1 - frac);
-      const nx = hit.normalX;
-      const nz = hit.normalZ;
-      const nLen = Math.hypot(nx, nz) || 1;
-      const unx = nx / nLen;
-      const unz = nz / nLen;
 
       const dotRem = remX * unx + remZ * unz;
       if (dotRem < 0) {
@@ -236,6 +277,7 @@ export function stepVehiclePhysics(
     targetGroundY = probeY - rearProbe.distance;
   }
 
+  const prevVehicleY = vehicle.y;
   if (vehicle.y > targetGroundY + 0.06) {
     vehicle.velY = Math.max(-28, vehicle.velY - 22 * dt);
     vehicle.y = Math.max(targetGroundY, vehicle.y + vehicle.velY * dt);
@@ -243,6 +285,14 @@ export function stepVehiclePhysics(
     vehicle.velY = 0;
     vehicle.y = THREE.MathUtils.lerp(vehicle.y, targetGroundY, Math.min(1, dt * 18));
   }
+  const dyGround = vehicle.y - prevVehicleY;
+  if (Math.abs(dyGround) > 0.012) {
+    vehicle.heaveVel -= Math.max(-0.85, Math.min(0.85, dyGround * 5.2));
+  }
+  // Coilover suspension spring-damper vertical body response
+  const springForce = -96 * vehicle.heaveOffset - 14 * vehicle.heaveVel;
+  vehicle.heaveVel += springForce * dt;
+  vehicle.heaveOffset = THREE.MathUtils.clamp(vehicle.heaveOffset + vehicle.heaveVel * dt, -0.09, 0.09);
 
   // Wheel rotation & body suspension tilt feedback
   vehicle.wheelSpin -= (vehicle.forwardSpeed * dt) / spec.wheelRadius;

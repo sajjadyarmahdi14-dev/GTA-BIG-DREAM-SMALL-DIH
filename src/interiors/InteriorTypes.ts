@@ -24,7 +24,12 @@ export type MenuItemId =
   | 'neon_mocktail'
   | 'vip_bottle_toast'
   | 'protein_shake'
-  | 'vending_soda';
+  | 'vending_soda'
+  | 'slugger_bat'
+  | 'kobra_pistol'
+  | 'pistol_ammo_box'
+  | 'viper_smg'
+  | 'smg_ammo_box';
 
 export interface ActivityProgress {
   fitnessLevel: number;
@@ -49,6 +54,9 @@ export interface ShopItemDef {
   oneTimeCollectible?: boolean;
   fitnessBonus?: boolean;
   celebrationCheering?: boolean;
+  grantWeaponId?: 'bat' | 'pistol' | 'smg';
+  grantAmmoWeaponId?: 'pistol' | 'smg';
+  grantAmmoAmount?: number;
 }
 
 export interface BuildingEntranceDef {

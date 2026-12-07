@@ -1,4 +1,6 @@
 import type { DrivingInput } from '../vehicles/VehiclePhysics.ts';
+import { DEFAULT_KEYBINDS } from './Settings.ts';
+import type { KeybindMap } from './Types.ts';
 
 export interface InputAxes {
   forward: number; // +1 forward (W), -1 backward (S)
@@ -14,15 +16,27 @@ export interface VirtualTouchState {
   steer: number;
   handbrake: boolean;
   boost: boolean;
+  aiming: boolean;
+  firing: boolean;
 }
 
 export class InputManager {
   private canvas: HTMLCanvasElement;
+  private keybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
   private keys = new Set<string>();
   private jumpQueued = false;
   private interactQueued = false;
   private talkQueued = false;
   private attackQueued = false;
+  private mouseFireHeld = false;
+  private aimHeld = false;
+  private reloadQueued = false;
+  private weaponWheelQueued = false;
+  private weaponCycleDelta = 0;
+  private weaponSlotQueued: number | null = null;
+  private mapToggleQueued = false;
+  private walkToggleQueued = false;
+  private fullscreenToggleQueued = false;
   private companionToggleQueued = false;
   private inventoryToggleQueued = false;
   private lookDeltaX = 0;
@@ -32,8 +46,10 @@ export class InputManager {
   private pointerLocked = false;
   private paused = false;
   private dialogueOpen = false;
+  private uiClosedAtMs = -1000;
   private suppressNextUnlockPause = false;
   private lastPointerLockExitMs = -1000;
+  private captureRebindHandler: ((code: string) => void) | null = null;
 
   private touchState: VirtualTouchState = {
     moveForward: 0,
@@ -43,6 +59,8 @@ export class InputManager {
     steer: 0,
     handbrake: false,
     boost: false,
+    aiming: false,
+    firing: false,
   };
 
   private onPauseToggle?: () => void;
@@ -51,9 +69,22 @@ export class InputManager {
   private onFirstGesture?: () => void;
   private gestureNotified = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, initialKeybinds?: KeybindMap) {
     this.canvas = canvas;
+    if (initialKeybinds) this.keybinds = { ...initialKeybinds };
     this.bindEvents();
+  }
+
+  public setKeybinds(binds: KeybindMap): void {
+    this.keybinds = { ...binds };
+  }
+
+  public getKeybinds(): KeybindMap {
+    return { ...this.keybinds };
+  }
+
+  public setRebindCapture(cb: ((code: string) => void) | null): void {
+    this.captureRebindHandler = cb;
   }
 
   public setCallbacks(callbacks: {
@@ -76,12 +107,15 @@ export class InputManager {
   }
 
   public setPaused(paused: boolean): void {
+    const wasPaused = this.paused;
     this.paused = paused;
     if (paused) {
       this.clearHeldInputs();
       if (document.pointerLockElement === this.canvas) {
         document.exitPointerLock?.();
       }
+    } else if (wasPaused) {
+      this.uiClosedAtMs = performance.now();
     }
   }
 
@@ -90,6 +124,7 @@ export class InputManager {
   }
 
   public setDialogueOpen(open: boolean): void {
+    const wasOpen = this.dialogueOpen;
     this.dialogueOpen = open;
     if (open) {
       this.clearHeldInputs();
@@ -97,6 +132,8 @@ export class InputManager {
         this.suppressNextUnlockPause = true;
         document.exitPointerLock?.();
       }
+    } else if (wasOpen) {
+      this.uiClosedAtMs = performance.now();
     }
   }
 
@@ -144,6 +181,26 @@ export class InputManager {
     if (!this.paused && !this.dialogueOpen) this.attackQueued = true;
   }
 
+  public queueReload(): void {
+    if (!this.paused && !this.dialogueOpen) this.reloadQueued = true;
+  }
+
+  public queueWeaponCycle(delta = 1): void {
+    if (!this.paused && !this.dialogueOpen) this.weaponCycleDelta += delta;
+  }
+
+  public queueWeaponWheel(): void {
+    if (!this.paused) this.weaponWheelQueued = true;
+  }
+
+  public queueMapToggle(): void {
+    if (!this.paused) this.mapToggleQueued = true;
+  }
+
+  public queueFullscreenToggle(): void {
+    this.fullscreenToggleQueued = true;
+  }
+
   public queueCompanionToggle(): void {
     if (!this.paused && !this.dialogueOpen) this.companionToggleQueued = true;
   }
@@ -171,6 +228,19 @@ export class InputManager {
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.notifyUserGesture();
 
+    if (this.captureRebindHandler && !e.repeat) {
+      e.preventDefault();
+      e.stopPropagation();
+      const handler = this.captureRebindHandler;
+      this.captureRebindHandler = null;
+      if (e.code !== 'Escape') {
+        handler(e.code);
+      } else {
+        handler('');
+      }
+      return;
+    }
+
     if (e.code === 'Escape') {
       e.preventDefault();
       if (e.repeat) return;
@@ -180,59 +250,78 @@ export class InputManager {
       return;
     }
 
+    if (e.code === 'F11' && !e.repeat) {
+      e.preventDefault();
+      this.fullscreenToggleQueued = true;
+      return;
+    }
+
     if ((e.code === 'F3' || e.code === 'Backquote') && !e.repeat) {
       e.preventDefault();
       this.onPerfToggle?.();
       return;
     }
 
+    const kb = this.keybinds;
+
+    // Allow toggling Weapon Wheel (Tab), Map (M), Fullscreen (H) even when their own modal is open so closing by same key works!
+    if (!this.paused && !e.repeat) {
+      if (e.code === kb.weaponWheel) {
+        e.preventDefault();
+        this.weaponWheelQueued = true;
+        return;
+      }
+      if (e.code === kb.map) {
+        e.preventDefault();
+        this.mapToggleQueued = true;
+        return;
+      }
+      if (e.code === kb.fullscreen) {
+        e.preventDefault();
+        this.fullscreenToggleQueued = true;
+        return;
+      }
+    }
+
     if (this.paused || this.dialogueOpen) return;
 
-    if (e.code === 'Space' && !e.repeat) {
+    if (e.code === kb.jump && !e.repeat) {
       e.preventDefault();
       this.jumpQueued = true;
     }
-
-    if (e.code === 'KeyF' && !e.repeat) {
+    if (e.code === kb.vehicle && !e.repeat) {
       e.preventDefault();
       this.interactQueued = true;
     }
-
-    if (e.code === 'KeyE' && !e.repeat) {
+    if (e.code === kb.interact && !e.repeat) {
       e.preventDefault();
       this.talkQueued = true;
     }
-
+    if (e.code === kb.reload && !e.repeat) {
+      e.preventDefault();
+      this.reloadQueued = true;
+    }
+    if (e.code === kb.walkToggle && !e.repeat) {
+      e.preventDefault();
+      this.walkToggleQueued = true;
+    }
+    if (e.code === kb.companion && !e.repeat) {
+      e.preventDefault();
+      this.companionToggleQueued = true;
+    }
+    if (e.code === kb.inventory && !e.repeat) {
+      e.preventDefault();
+      this.inventoryToggleQueued = true;
+    }
     if (e.code === 'KeyQ' && !e.repeat) {
       e.preventDefault();
       this.attackQueued = true;
     }
-
-    if (e.code === 'KeyG' && !e.repeat) {
-      e.preventDefault();
-      this.companionToggleQueued = true;
+    if (!e.repeat && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')) {
+      this.weaponSlotQueued = parseInt(e.code.slice(5), 10) - 1;
     }
 
-    if (e.code === 'KeyI' && !e.repeat) {
-      e.preventDefault();
-      this.inventoryToggleQueued = true;
-    }
-
-    if (
-      e.code === 'KeyW' ||
-      e.code === 'KeyA' ||
-      e.code === 'KeyS' ||
-      e.code === 'KeyD' ||
-      e.code === 'ArrowUp' ||
-      e.code === 'ArrowDown' ||
-      e.code === 'ArrowLeft' ||
-      e.code === 'ArrowRight' ||
-      e.code === 'ShiftLeft' ||
-      e.code === 'ShiftRight' ||
-      e.code === 'Space'
-    ) {
-      this.keys.add(e.code);
-    }
+    this.keys.add(e.code);
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
@@ -262,24 +351,36 @@ export class InputManager {
   private handleMouseDown = (e: MouseEvent): void => {
     this.notifyUserGesture();
     if (this.paused || this.dialogueOpen) return;
-    if (e.button === 0 && this.pointerLocked) {
+    if (e.target !== this.canvas) return;
+    if (performance.now() - this.uiClosedAtMs < 160) return;
+
+    if (e.button === 0) {
       this.attackQueued = true;
-    }
-    if (e.button === 0 || e.button === 2) {
+      this.mouseFireHeld = true;
       this.isDragging = true;
-      if (!this.pointerLocked && e.button === 0) {
+      if (!this.pointerLocked) {
         this.requestPointerLock();
       }
+    } else if (e.button === 2) {
+      this.aimHeld = true;
+      this.isDragging = true;
     }
   };
 
-  private handleMouseUp = (): void => {
-    this.isDragging = false;
+  private handleMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) {
+      this.mouseFireHeld = false;
+    } else if (e.button === 2) {
+      this.aimHeld = false;
+    }
+    if (!this.mouseFireHeld && !this.aimHeld) {
+      this.isDragging = false;
+    }
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
     if (this.paused) return;
-    if (this.pointerLocked || this.isDragging) {
+    if (this.pointerLocked || this.isDragging || this.aimHeld) {
       const dx = Math.max(-180, Math.min(180, e.movementX));
       const dy = Math.max(-180, Math.min(180, e.movementY));
       this.lookDeltaX += dx;
@@ -288,17 +389,25 @@ export class InputManager {
   };
 
   private handleWheel = (e: WheelEvent): void => {
-    if (this.paused) return;
+    if (this.paused || this.dialogueOpen) return;
     this.zoomDelta += Math.sign(e.deltaY) * 0.65;
   };
 
   public clearHeldInputs(): void {
     this.keys.clear();
     this.isDragging = false;
+    this.mouseFireHeld = false;
+    this.aimHeld = false;
     this.jumpQueued = false;
     this.interactQueued = false;
     this.talkQueued = false;
     this.attackQueued = false;
+    this.reloadQueued = false;
+    this.weaponWheelQueued = false;
+    this.weaponCycleDelta = 0;
+    this.weaponSlotQueued = null;
+    this.mapToggleQueued = false;
+    this.walkToggleQueued = false;
     this.companionToggleQueued = false;
     this.inventoryToggleQueued = false;
     this.lookDeltaX = 0;
@@ -312,39 +421,60 @@ export class InputManager {
       steer: 0,
       handbrake: false,
       boost: false,
+      aiming: false,
+      firing: false,
     };
   }
 
+  public isAiming(): boolean {
+    if (this.paused || this.dialogueOpen) return false;
+    return this.aimHeld || this.touchState.aiming;
+  }
+
+  public isFiringHeld(): boolean {
+    if (this.paused || this.dialogueOpen) return false;
+    return this.mouseFireHeld || this.touchState.firing;
+  }
+
   public getAxes(): InputAxes {
-    const w = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const s = this.keys.has('KeyS') || this.keys.has('ArrowDown');
-    const d = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const a = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+    const kb = this.keybinds;
+    const w = this.keys.has(kb.forward) || this.keys.has('ArrowUp');
+    const s = this.keys.has(kb.backward) || this.keys.has('ArrowDown');
+    const d = this.keys.has(kb.right) || this.keys.has('ArrowRight');
+    const a = this.keys.has(kb.left) || this.keys.has('ArrowLeft');
     const kbForward = (w ? 1 : 0) - (s ? 1 : 0);
     const kbRight = (d ? 1 : 0) - (a ? 1 : 0);
 
     return {
       forward: Math.max(-1, Math.min(1, kbForward + this.touchState.moveForward)),
       right: Math.max(-1, Math.min(1, kbRight + this.touchState.moveRight)),
-      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchState.sprint,
+      sprint:
+        this.keys.has(kb.sprint) ||
+        this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight') ||
+        this.touchState.sprint,
     };
   }
 
   public getDrivingInput(): DrivingInput {
-    const w = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const s = this.keys.has('KeyS') || this.keys.has('ArrowDown');
-    const a = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const d = this.keys.has('KeyD') || this.keys.has('ArrowRight');
+    const kb = this.keybinds;
+    const w = this.keys.has(kb.forward) || this.keys.has('ArrowUp');
+    const s = this.keys.has(kb.backward) || this.keys.has('ArrowDown');
+    const a = this.keys.has(kb.left) || this.keys.has('ArrowLeft');
+    const d = this.keys.has(kb.right) || this.keys.has('ArrowRight');
 
     const kbThrottle = (w ? 1 : 0) - (s ? 1 : 0);
-    // +1 steer = left (A), -1 steer = right (D)
     const kbSteer = (a ? 1 : 0) - (d ? 1 : 0);
 
     return {
       throttle: Math.max(-1, Math.min(1, kbThrottle + this.touchState.throttle)),
       steer: Math.max(-1, Math.min(1, kbSteer + this.touchState.steer)),
-      handbrake: this.keys.has('Space') || this.touchState.handbrake,
-      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchState.boost,
+      handbrake: this.keys.has(kb.jump) || this.keys.has('Space') || this.touchState.handbrake,
+      boost:
+        this.keys.has(kb.sprint) ||
+        this.keys.has('ShiftLeft') ||
+        this.keys.has('ShiftRight') ||
+        this.touchState.boost,
     };
   }
 
@@ -369,6 +499,48 @@ export class InputManager {
   public consumeAttack(): boolean {
     const had = this.attackQueued;
     this.attackQueued = false;
+    return had;
+  }
+
+  public consumeReload(): boolean {
+    const had = this.reloadQueued;
+    this.reloadQueued = false;
+    return had;
+  }
+
+  public consumeWeaponWheel(): boolean {
+    const had = this.weaponWheelQueued;
+    this.weaponWheelQueued = false;
+    return had;
+  }
+
+  public consumeWeaponSlot(): number | null {
+    const slot = this.weaponSlotQueued;
+    this.weaponSlotQueued = null;
+    return slot;
+  }
+
+  public consumeWeaponCycleDelta(): number {
+    const d = this.weaponCycleDelta;
+    this.weaponCycleDelta = 0;
+    return d;
+  }
+
+  public consumeMapToggle(): boolean {
+    const had = this.mapToggleQueued;
+    this.mapToggleQueued = false;
+    return had;
+  }
+
+  public consumeWalkToggle(): boolean {
+    const had = this.walkToggleQueued;
+    this.walkToggleQueued = false;
+    return had;
+  }
+
+  public consumeFullscreenToggle(): boolean {
+    const had = this.fullscreenToggleQueued;
+    this.fullscreenToggleQueued = false;
     return had;
   }
 

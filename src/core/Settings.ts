@@ -1,6 +1,55 @@
-import type { GameSettings, QualityTier, TimeOfDayMode, TouchControlsMode } from './Types.ts';
+import type { BindableAction, GameSettings, KeybindMap, QualityTier, TimeOfDayMode, TouchControlsMode } from './Types.ts';
 
 const STORAGE_KEY = 'gta_bdsd_settings_v1';
+
+export const DEFAULT_KEYBINDS: KeybindMap = {
+  forward: 'KeyW',
+  backward: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  sprint: 'ShiftLeft',
+  walkToggle: 'AltLeft',
+  jump: 'Space',
+  interact: 'KeyE',
+  vehicle: 'KeyF',
+  reload: 'KeyR',
+  weaponWheel: 'Tab',
+  map: 'KeyM',
+  inventory: 'KeyI',
+  companion: 'KeyG',
+  fullscreen: 'KeyH',
+};
+
+export const KEYBIND_LABELS: Array<{ action: BindableAction; label: string }> = [
+  { action: 'forward', label: 'Move / Drive Forward' },
+  { action: 'backward', label: 'Move / Brake Backward' },
+  { action: 'left', label: 'Move / Steer Left' },
+  { action: 'right', label: 'Move / Steer Right' },
+  { action: 'sprint', label: 'Sprint / Vehicle Boost' },
+  { action: 'walkToggle', label: 'Slow Walk Toggle' },
+  { action: 'jump', label: 'Jump / Handbrake' },
+  { action: 'interact', label: 'Interact / Enter / Talk' },
+  { action: 'vehicle', label: 'Enter / Exit Vehicle' },
+  { action: 'reload', label: 'Reload Weapon' },
+  { action: 'weaponWheel', label: 'Weapon Selection Wheel' },
+  { action: 'map', label: 'Open City Map' },
+  { action: 'inventory', label: 'Open Backpack' },
+  { action: 'companion', label: 'Companion Follow / Wait' },
+  { action: 'fullscreen', label: 'Toggle Fullscreen' },
+];
+
+export function formatKeyCodeLabel(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
+  if (code === 'ArrowUp') return '↑';
+  if (code === 'ArrowDown') return '↓';
+  if (code === 'ArrowLeft') return '←';
+  if (code === 'ArrowRight') return '→';
+  return code;
+}
 
 function detectDefaultQuality(): QualityTier {
   if (typeof window === 'undefined') return 'medium';
@@ -20,6 +69,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   touchControls: 'auto',
   timeOfDay: 'auto',
   showPerfHud: false,
+  keybinds: { ...DEFAULT_KEYBINDS },
 };
 
 function clamp(val: number, min: number, max: number): number {
@@ -38,6 +88,19 @@ function isValidTimeOfDayMode(val: unknown): val is TimeOfDayMode {
   return val === 'auto' || val === 'day' || val === 'evening' || val === 'night';
 }
 
+function sanitizeKeybinds(raw: unknown): KeybindMap {
+  const out: KeybindMap = { ...DEFAULT_KEYBINDS };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    for (const k of Object.keys(DEFAULT_KEYBINDS) as BindableAction[]) {
+      if (typeof obj[k] === 'string' && obj[k].length > 0 && obj[k].length < 24) {
+        out[k] = obj[k];
+      }
+    }
+  }
+  return out;
+}
+
 export class SettingsManager {
   private settings: GameSettings;
   private listeners = new Set<(s: GameSettings) => void>();
@@ -49,7 +112,7 @@ export class SettingsManager {
   private load(): GameSettings {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_SETTINGS };
+      if (!raw) return { ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
       const parsed = JSON.parse(raw) as Partial<GameSettings>;
       return {
         mouseSensitivity:
@@ -81,9 +144,10 @@ export class SettingsManager {
           typeof parsed.showPerfHud === 'boolean'
             ? parsed.showPerfHud
             : DEFAULT_SETTINGS.showPerfHud,
+        keybinds: sanitizeKeybinds(parsed.keybinds),
       };
     } catch {
-      return { ...DEFAULT_SETTINGS };
+      return { ...DEFAULT_SETTINGS, keybinds: { ...DEFAULT_KEYBINDS } };
     }
   }
 
@@ -91,12 +155,38 @@ export class SettingsManager {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
     } catch {
-      // Ignore storage quota or restricted-mode errors
+      // Ignore storage errors cleanly
     }
   }
 
   public get(): GameSettings {
-    return { ...this.settings };
+    return {
+      ...this.settings,
+      keybinds: { ...DEFAULT_KEYBINDS, ...(this.settings.keybinds ?? {}) },
+    };
+  }
+
+  public getKeybinds(): KeybindMap {
+    return { ...DEFAULT_KEYBINDS, ...(this.settings.keybinds ?? {}) };
+  }
+
+  public setKeybind(action: BindableAction, code: string): KeybindMap {
+    const next = this.getKeybinds();
+    // Swap if another action already uses that code to avoid silent keybind conflicts!
+    for (const k of Object.keys(next) as BindableAction[]) {
+      if (k !== action && next[k] === code) {
+        next[k] = next[action];
+      }
+    }
+    next[action] = code;
+    this.update({ keybinds: next });
+    return next;
+  }
+
+  public resetKeybinds(): KeybindMap {
+    const next = { ...DEFAULT_KEYBINDS };
+    this.update({ keybinds: next });
+    return next;
   }
 
   public update(patch: Partial<GameSettings>): void {
@@ -113,6 +203,7 @@ export class SettingsManager {
         0,
         1,
       ),
+      keybinds: patch.keybinds ? sanitizeKeybinds(patch.keybinds) : this.getKeybinds(),
     };
     this.persist();
     const snapshot = this.get();

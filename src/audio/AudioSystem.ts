@@ -461,4 +461,116 @@ export class AudioSystem {
     osc.start(now);
     osc.stop(now + 0.14);
   }
+
+  public playPistolShot(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(320, now + 0.14);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now, Math.random() * 0.5, 0.16);
+
+    const punch = this.ctx.createOscillator();
+    punch.type = 'triangle';
+    punch.frequency.setValueAtTime(190, now);
+    punch.frequency.exponentialRampToValueAtTime(52, now + 0.08);
+    const pg = this.ctx.createGain();
+    pg.gain.setValueAtTime(0.22, now);
+    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    punch.connect(pg);
+    pg.connect(this.masterGain);
+    punch.start(now);
+    punch.stop(now + 0.1);
+  }
+
+  public playSmgShot(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1580, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now, Math.random() * 0.6, 0.1);
+  }
+
+  public playBatHit(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(85, now + 0.11);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.26, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  public playReloadClick(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.04);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  }
+
+  public playReloadFinish(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    [520, 780].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      const gain = this.ctx!.createGain();
+      gain.gain.setValueAtTime(0.09, now + i * 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.06);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.065);
+    });
+  }
+
+  public playEmptyClick(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01 || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(640, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.05, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.032);
+  }
 }

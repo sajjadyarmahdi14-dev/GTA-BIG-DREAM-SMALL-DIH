@@ -5,6 +5,7 @@ import {
   VENUE_MENUS,
 } from '../interiors/InteriorCatalog.ts';
 import type { InteriorId, InventoryItemId, MenuItemId } from '../interiors/InteriorTypes.ts';
+import type { WeaponHudSnapshot } from '../weapons/WeaponTypes.ts';
 
 export type ApartmentActionKind = 'rest_6h' | 'rest_morning' | 'rest_night' | 'save_only';
 
@@ -13,6 +14,7 @@ export type ActivityModalCallbacks = {
   onBuyItem: (venueId: InteriorId, itemId: MenuItemId) => { ok: boolean; message: string };
   onUseInventoryItem: (itemId: InventoryItemId) => { ok: boolean; message: string };
   onApartmentAction: (action: ApartmentActionKind) => { ok: boolean; message: string };
+  getWeaponSnapshot?: () => WeaponHudSnapshot;
   getStateSnapshot: () => {
     cash: number;
     health: number;
@@ -131,6 +133,13 @@ export class ShopModalUI {
 
       for (const itemId of menu.items) {
         const item = SHOP_ITEMS[itemId];
+        const wpnSnap = this.callbacks.getWeaponSnapshot?.();
+        const ownedWeapon = Boolean(
+          item.grantWeaponId && wpnSnap?.ownedWeapons.includes(item.grantWeaponId),
+        );
+        const missingBaseWeapon = Boolean(
+          item.grantAmmoWeaponId && wpnSnap && !wpnSnap.ownedWeapons.includes(item.grantAmmoWeaponId),
+        );
         const ownedQty = item.storableInventoryId ? (snap.save.inventory[item.storableInventoryId] ?? 0) : 0;
         const ownedCollectible = Boolean(
           item.oneTimeCollectible && snap.save.ownedCollectibles.includes(item.id),
@@ -146,11 +155,15 @@ export class ShopModalUI {
 
         const info = document.createElement('div');
         info.className = 'activity-row-info';
-        const stackTag = ownedCollectible
+        const stackTag = ownedCollectible || ownedWeapon
           ? 'OWNED'
-          : item.storableInventoryId
-            ? `Bag: ${ownedQty}/${item.maxStack ?? 9}`
-            : 'Immediate Use';
+          : item.grantAmmoWeaponId && wpnSnap
+            ? `Reserve: ${wpnSnap.reserveByWeapon[item.grantAmmoWeaponId] ?? 0}`
+            : item.grantWeaponId
+              ? 'Arsenal Gear'
+              : item.storableInventoryId
+                ? `Bag: ${ownedQty}/${item.maxStack ?? 9}`
+                : 'Immediate Use';
         info.innerHTML = `
           <div class="activity-row-title">${item.name} <span class="activity-tag">${stackTag}</span></div>
           <div class="activity-row-desc">${item.description}</div>
@@ -162,8 +175,11 @@ export class ShopModalUI {
         btn.className = 'activity-buy-btn';
         btn.dataset.buyItem = item.id;
 
-        if (ownedCollectible) {
+        if (ownedCollectible || ownedWeapon) {
           btn.textContent = 'Owned';
+          btn.disabled = true;
+        } else if (missingBaseWeapon) {
+          btn.textContent = 'Need Gun';
           btn.disabled = true;
         } else if (atMaxStack) {
           btn.textContent = 'Full';
@@ -172,7 +188,7 @@ export class ShopModalUI {
           btn.textContent = `$${item.price} (Need Cash)`;
           btn.disabled = true;
         } else {
-          btn.textContent = `Buy $${item.price}`;
+          btn.textContent = ownedWeapon ? `Ammo $${item.price}` : `Buy $${item.price}`;
           btn.addEventListener('click', () => {
             if (this.purchasingLock || !this.activeVenueId) return;
             this.purchasingLock = true;

@@ -11,6 +11,7 @@ body,
 #app {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: #141118;
   color: #f4f1ea;
@@ -43,15 +44,26 @@ body,
 }
 
 .loading-card,
-.pause-panel,
 .error-card {
   width: min(490px, 92vw);
-  max-height: 92vh;
+  max-height: 90dvh;
   overflow-y: auto;
   padding: 24px 28px;
   background: rgba(15, 16, 20, 0.94);
   border: 2px solid rgba(242, 169, 59, 0.65);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 0 24px rgba(242, 169, 59, 0.08);
+}
+
+.pause-panel {
+  width: min(620px, 94vw);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px;
+  background: rgba(15, 16, 20, 0.96);
+  border: 2px solid rgba(242, 169, 59, 0.65);
+  border-radius: 8px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72), inset 0 0 24px rgba(242, 169, 59, 0.08);
 }
 
 .brand-kicker {
@@ -516,14 +528,32 @@ body,
   pointer-events: none;
 }
 
-.touch-pause-btn {
+.touch-top-bar {
   position: absolute;
-  top: 12px;
+  top: max(10px, env(safe-area-inset-top));
   left: 132px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   pointer-events: auto;
-  padding: 8px 12px;
+}
+
+.touch-pause-btn {
+  padding: 7px 11px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11px;
+}
+
+.touch-top-pill {
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: rgba(16, 22, 34, 0.84);
+}
+
+.touch-combat-aux-row {
+  display: flex;
+  gap: 8px;
 }
 
 .touch-left-cluster {
@@ -711,13 +741,18 @@ body.touch-layout .hud-coords {
 }
 
 body.touch-layout .driving-hud {
-  top: 10px;
+  top: auto;
   left: 50%;
   right: auto;
-  bottom: auto;
+  bottom: max(14px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  width: 176px;
-  padding: 7px 10px;
+  width: 172px;
+  padding: 6px 10px;
+}
+
+body.touch-layout.touch-portrait .driving-hud {
+  bottom: 124px;
+  width: 158px;
 }
 
 body.touch-layout .speedo-main {
@@ -740,9 +775,52 @@ body.touch-layout .interaction-prompt {
 
 /* Pause menu */
 .pause-header {
-  margin-bottom: 16px;
+  flex-shrink: 0;
+  margin-bottom: 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  padding-bottom: 12px;
+  padding-bottom: 10px;
+}
+
+.pause-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.pause-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.pause-tab-btn {
+  padding: 5px 11px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dcd6ca;
+  cursor: pointer;
+}
+
+.pause-tab-btn.is-active {
+  background: #f2a93b;
+  color: #16110a;
+  border-color: #f2a93b;
+}
+
+.pause-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-bottom: 12px;
 }
 
 .pause-badge {
@@ -754,29 +832,112 @@ body.touch-layout .interaction-prompt {
   font-size: 11px;
   font-weight: 900;
   letter-spacing: 0.14em;
-  margin-bottom: 8px;
 }
 
 .pause-header h2 {
-  font-size: 26px;
+  font-size: 22px;
   letter-spacing: 0.04em;
   color: #fff6e5;
 }
 
 .pause-subtitle {
   font-family: system-ui, -apple-system, sans-serif;
-  font-size: 13px;
+  font-size: 12px;
   color: #b7afa4;
   margin-top: 2px;
 }
 
 .pause-controls-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-bottom: 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
   font-family: system-ui, -apple-system, sans-serif;
-  font-size: 13px;
+  font-size: 12px;
+}
+
+.pause-fs-row {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pause-fs-label {
+  font-weight: 700;
+  color: #ece6dc;
+}
+
+.pause-fs-note {
+  font-size: 11px;
+  color: #9bb8d4;
+}
+
+.pause-fs-btn {
+  padding: 6px 11px;
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.pause-rebind-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  color: #b8c2d2;
+}
+
+.pause-rebind-reset {
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pause-keybinds-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+}
+
+.keybind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+}
+
+.keybind-label {
+  color: #e4ded2;
+}
+
+.keybind-btn {
+  min-width: 64px;
+  padding: 3px 8px;
+  background: #232834;
+  border: 1px solid rgba(242, 169, 59, 0.45);
+  border-radius: 3px;
+  color: #f7c252;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.keybind-btn.is-listening {
+  background: #f2a93b;
+  color: #16110a;
 }
 
 .setting-item {
@@ -1265,14 +1426,14 @@ body.touch-layout.touch-landscape .minimap-frame {
   height: 112px;
 }
 
-body.touch-layout.touch-landscape .touch-pause-btn {
-  left: 132px;
-  top: 10px;
+body.touch-layout.touch-landscape .touch-top-bar {
+  left: 130px;
+  top: max(8px, env(safe-area-inset-top));
 }
 
 /* Portrait Fallback Layout (when played in vertical phone orientation) */
 body.touch-layout.touch-portrait .hud-bottom-left {
-  top: 10px;
+  top: max(8px, env(safe-area-inset-top));
   left: 10px;
   bottom: auto;
 }
@@ -1282,11 +1443,17 @@ body.touch-layout.touch-portrait .minimap-frame {
   height: 96px;
 }
 
-body.touch-layout.touch-portrait .touch-pause-btn {
-  left: 116px;
-  top: 10px;
-  padding: 6px 10px;
-  font-size: 11px;
+body.touch-layout.touch-portrait .touch-top-bar {
+  left: 114px;
+  top: max(8px, env(safe-area-inset-top));
+  flex-wrap: wrap;
+  max-width: 150px;
+}
+
+body.touch-layout.touch-portrait .touch-pause-btn,
+body.touch-layout.touch-portrait .touch-top-pill {
+  padding: 5px 8px;
+  font-size: 10px;
 }
 
 body.touch-layout.touch-portrait .hud-top-right {
@@ -1402,10 +1569,16 @@ body.touch-layout.touch-portrait .touch-pedal-gas {
 }
 
 body.touch-layout.touch-landscape .mission-tracker {
-  top: 8px;
-  left: 228px;
-  max-width: min(300px, calc(100vw - 440px));
+  top: 48px;
+  left: 130px;
+  max-width: min(300px, calc(100vw - 365px));
   padding: 6px 10px;
+}
+
+body.touch-layout #btn-hud-weapons,
+body.touch-layout #btn-hud-map,
+body.touch-layout #btn-hud-fs {
+  display: none;
 }
 
 body.touch-layout.touch-landscape .mission-tracker-obj {
@@ -2191,10 +2364,355 @@ body.touch-layout.touch-landscape .dialogue-overlay.is-story-decision .dialogue-
   line-height: 1.35;
 }
 
-body.touch-layout.touch-landscape .dialogue-overlay.is-story-decision .dialogue-choice-btn {
-  padding: 7px 10px;
-  font-size: 12px;
+/* Phase 10: Weapon HUD, Crosshair, Weapon Wheel, World Map, Activity Mini-Game & Fullscreen */
+.hud-quick-btn.is-fs-active {
+  background: rgba(52, 216, 144, 0.2);
+  border-color: rgba(52, 216, 144, 0.72);
+  color: #a9ffcf;
 }
+
+.hud-weapon-box {
+  margin-top: 4px;
+  min-width: 174px;
+  padding: 6px 10px;
+  background: rgba(12, 15, 22, 0.84);
+  border: 1px solid rgba(242, 169, 59, 0.52);
+  border-radius: 5px;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.hud-weapon-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.hud-weapon-name {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #f7c252;
+  text-transform: uppercase;
+}
+
+.hud-weapon-ammo {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f4f1ea;
+}
+
+.hud-weapon-reload-track {
+  margin-top: 4px;
+  width: 100%;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.hud-weapon-reload-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #58c0ff, #34d890);
+  transition: width 40ms linear;
+}
+
+.aim-crosshair {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 15;
+}
+
+.aim-crosshair .ch-line {
+  position: absolute;
+  background: rgba(255, 246, 229, 0.92);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+}
+
+.aim-crosshair .ch-top { width: 2px; height: 6px; left: 12px; top: 0; }
+.aim-crosshair .ch-bottom { width: 2px; height: 6px; left: 12px; bottom: 0; }
+.aim-crosshair .ch-left { width: 6px; height: 2px; left: 0; top: 12px; }
+.aim-crosshair .ch-right { width: 6px; height: 2px; right: 0; top: 12px; }
+.aim-crosshair .ch-dot {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  left: 11.5px;
+  top: 11.5px;
+  border-radius: 50%;
+  background: #f7c252;
+}
+
+.aim-crosshair.is-aiming .ch-dot {
+  background: #34d890;
+}
+
+.aim-hitmarker {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 24px;
+  font-weight: 900;
+  color: #fff6e5;
+  text-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  z-index: 16;
+}
+
+.aim-hitmarker.is-crit {
+  color: #ff5f57;
+  font-size: 28px;
+}
+
+/* Weapon Wheel & World Map Modals */
+.weapon-wheel-card {
+  width: min(680px, 95vw);
+}
+
+.weapon-wheel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.weapon-slot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  text-align: left;
+  background: rgba(28, 34, 48, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  color: #f4f1ea;
+  font-family: system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+}
+
+.weapon-slot-card:hover:not(:disabled) {
+  border-color: #f2a93b;
+  background: rgba(45, 52, 70, 0.96);
+}
+
+.weapon-slot-card.is-selected {
+  border-color: #34d890;
+  background: rgba(20, 56, 44, 0.92);
+}
+
+.weapon-slot-card.is-locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.weapon-slot-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  color: #f7c252;
+}
+
+.weapon-slot-name {
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.weapon-slot-desc {
+  font-size: 12px;
+  color: #c7cedb;
+}
+
+.weapon-slot-stats {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7cc6ff;
+}
+
+.world-map-card {
+  width: min(580px, 95vw);
+}
+
+.world-map-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+#world-map-canvas {
+  width: min(440px, 68dvh, 84vw);
+  height: min(440px, 68dvh, 84vw);
+  border-radius: 8px;
+  border: 2px solid rgba(242, 169, 59, 0.6);
+  background: #182420;
+}
+
+.world-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  color: #d9dfe9;
+}
+
+.leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.leg-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.leg-player { background: #ffffff; border: 1px solid #10141c; }
+.leg-mission { background: #f2a93b; }
+.leg-shop { background: #34d890; }
+.leg-wpn { background: #58c0ff; }
+
+/* Playable Gym / Club Rhythm Mini-Game Bar */
+.activity-minigame-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  width: min(430px, 90vw);
+  padding: 12px 16px;
+  background: rgba(12, 16, 24, 0.94);
+  border: 2px solid #34d890;
+  border-radius: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  z-index: 25;
+  pointer-events: auto;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.minigame-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.minigame-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #34d890;
+}
+
+.minigame-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: #fff6e5;
+}
+
+.minigame-streak {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f7c252;
+}
+
+.minigame-bar-track {
+  position: relative;
+  width: 100%;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 9px;
+}
+
+.minigame-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(52, 216, 144, 0.45), rgba(52, 216, 144, 0.78), rgba(52, 216, 144, 0.45));
+  border-left: 2px solid #8effc8;
+  border-right: 2px solid #8effc8;
+}
+
+.minigame-cursor {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 6px;
+  transform: translateX(-50%);
+  background: #f7c252;
+  box-shadow: 0 0 8px #f2a93b;
+}
+
+.minigame-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.minigame-feedback {
+  font-size: 11px;
+  color: #cfd9e8;
+}
+
+.minigame-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.minigame-tap-btn,
+.minigame-quit-btn {
+  padding: 6px 11px;
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 4px;
+  border: none;
+  cursor: pointer;
+}
+
+.pause-actions {
+  flex-shrink: 0;
+}
+
+body.touch-layout .hud-weapon-box {
+  min-width: 132px;
+  padding: 4px 8px;
+}
+
+body.touch-layout.touch-landscape .hud-quick-actions {
+  flex-wrap: wrap;
+  max-width: 240px;
+}
+
+@media (max-height: 460px) {
+  .pause-panel {
+    padding: 12px 16px;
+    max-height: 92dvh;
+  }
+  .pause-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+  .pause-actions button {
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+}
+
 
 
 

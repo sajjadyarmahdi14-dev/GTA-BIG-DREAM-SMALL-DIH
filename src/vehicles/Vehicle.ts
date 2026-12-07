@@ -34,6 +34,8 @@ export class Vehicle {
   public wheelSpin = 0;
   public pitchOffset = 0;
   public rollOffset = 0;
+  public heaveOffset = 0;
+  public heaveVel = 0;
 
   public boostFuel = 100;
   public boosting = false;
@@ -89,6 +91,7 @@ export class Vehicle {
     this.mesh.root.position.set(this.x, this.y, this.z);
     this.mesh.root.rotation.y = this.yaw;
 
+    this.mesh.bodyGroup.position.y = this.heaveOffset;
     this.mesh.bodyGroup.rotation.x = this.pitchOffset;
     this.mesh.bodyGroup.rotation.z = this.rollOffset;
 

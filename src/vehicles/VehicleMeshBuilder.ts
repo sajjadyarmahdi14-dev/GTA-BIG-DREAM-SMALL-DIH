@@ -189,6 +189,70 @@ export class VehicleMeshBuilder {
     return spinGroup;
   }
 
+  private createTaperedCabinGeo(
+    wBottom: number,
+    lenBottom: number,
+    wTop: number,
+    lenTop: number,
+    h: number,
+    zShiftTop = 0.08,
+  ): THREE.BufferGeometry {
+    const xb = wBottom * 0.5;
+    const xt = wTop * 0.5;
+    const zbF = -lenBottom * 0.5;
+    const zbR = lenBottom * 0.5;
+    const ztF = -lenTop * 0.5 + zShiftTop;
+    const ztR = lenTop * 0.5 + zShiftTop;
+
+    // 8 vertices of tapered greenhouse frustum
+    const v = [
+      [-xb, 0, zbF], [xb, 0, zbF], [xb, 0, zbR], [-xb, 0, zbR],
+      [-xt, h, ztF], [xt, h, ztF], [xt, h, ztR], [-xt, h, ztR],
+    ];
+    const quads = [
+      [0, 1, 5, 4], // front windshield
+      [2, 3, 7, 6], // rear window
+      [3, 0, 4, 7], // left side window
+      [1, 2, 6, 5], // right side window
+      [4, 5, 6, 7], // roof glass top
+    ];
+    const positions: number[] = [];
+    for (const [a, b, c, d] of quads) {
+      positions.push(
+        ...v[a], ...v[b], ...v[c],
+        ...v[a], ...v[c], ...v[d],
+      );
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
+  }
+
+  private addSlopedStrut(
+    parent: THREE.Object3D,
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    thickness: number,
+    mat: THREE.Material,
+  ): void {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dy, dz);
+    const mesh = new THREE.Mesh(this.getBoxGeo(thickness, len, thickness), mat);
+    mesh.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
+    const dir = new THREE.Vector3(dx, dy, dz).normalize();
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+  }
+
   private addOpenCabin(
     bodyGroup: THREE.Group,
     w: number,
@@ -197,29 +261,45 @@ export class VehicleMeshBuilder {
     baseY: number,
     cabinH: number,
     paintMat: THREE.Material,
+    taperLen = 0.72,
+    taperWidth = 0.84,
   ): void {
     const roofY = baseY + cabinH;
-    const pillarW = 0.09;
-    const xEdge = w / 2 - 0.16;
-    const zFront = roofZ - cabinLen * 0.44;
-    const zRear = roofZ + cabinLen * 0.44;
+    const pillarW = 0.085;
+    const wBottom = w - 0.24;
+    const wTop = wBottom * taperWidth;
+    const lenTop = cabinLen * taperLen;
+    const zShiftTop = 0.1;
 
-    // Corner + B-pillars so the cabin looks structural while remaining transparent
-    for (const sx of [-xEdge, xEdge]) {
-      this.addBox(bodyGroup, pillarW, cabinH, pillarW, sx, baseY + cabinH * 0.5, zFront, paintMat);
-      this.addBox(bodyGroup, pillarW, cabinH, pillarW * 1.15, sx, baseY + cabinH * 0.5, roofZ + 0.08, this.darkTrimMat);
-      this.addBox(bodyGroup, pillarW, cabinH, pillarW, sx, baseY + cabinH * 0.5, zRear, paintMat);
+    const xBot = wBottom * 0.5 - 0.04;
+    const xTop = wTop * 0.5 - 0.04;
+    const zBotF = roofZ - cabinLen * 0.48;
+    const zBotR = roofZ + cabinLen * 0.48;
+    const zTopF = roofZ - lenTop * 0.48 + zShiftTop;
+    const zTopR = roofZ + lenTop * 0.48 + zShiftTop;
+
+    // Tapered A-pillars, B-pillars & C-pillars forming an automotive fastback/sedan greenhouse
+    for (const s of [-1, 1]) {
+      this.addSlopedStrut(bodyGroup, s * xBot, baseY, zBotF, s * xTop, roofY, zTopF, pillarW, paintMat);
+      this.addSlopedStrut(bodyGroup, s * xBot, baseY, roofZ + 0.05, s * xTop, roofY, roofZ + 0.08, pillarW * 1.1, this.darkTrimMat);
+      this.addSlopedStrut(bodyGroup, s * xBot, baseY, zBotR, s * xTop, roofY, zTopR, pillarW, paintMat);
     }
 
-    // Roof cap
-    this.addBox(bodyGroup, w - 0.24, 0.08, cabinLen, 0, roofY, roofZ, paintMat);
+    // Sleek cambered roof panel matching narrowed greenhouse crown
+    this.addBox(bodyGroup, wTop, 0.075, lenTop, 0, roofY, roofZ + zShiftTop, paintMat);
 
-    // Subtle interior seat headrests/backs so cabin reads clearly through glass
-    this.addBox(bodyGroup, 0.36, 0.44, 0.09, -0.38, baseY + 0.16, roofZ + 0.18, this.darkTrimMat, false);
-    this.addBox(bodyGroup, 0.36, 0.44, 0.09, 0.38, baseY + 0.16, roofZ + 0.18, this.darkTrimMat, false);
+    // Subtle interior seats & headrest silhouettes visible through glass
+    this.addBox(bodyGroup, 0.36, 0.42, 0.09, -0.38, baseY + 0.14, roofZ + 0.16, this.darkTrimMat, false);
+    this.addBox(bodyGroup, 0.36, 0.42, 0.09, 0.38, baseY + 0.14, roofZ + 0.16, this.darkTrimMat, false);
 
-    // Semi-transparent side/rear/front glass shell
-    this.addBox(bodyGroup, w - 0.28, cabinH * 0.86, cabinLen - 0.18, 0, baseY + cabinH * 0.48, roofZ, this.glassMat, false);
+    // Seamless tapered windshield + side/rear glass shell
+    const glassMesh = new THREE.Mesh(
+      this.createTaperedCabinGeo(wBottom - 0.04, cabinLen - 0.08, wTop - 0.04, lenTop - 0.08, cabinH * 0.96, zShiftTop),
+      this.glassMat,
+    );
+    glassMesh.position.set(0, baseY, roofZ);
+    glassMesh.receiveShadow = true;
+    bodyGroup.add(glassMesh);
   }
 
   public build(spec: VehicleHandlingSpec, color: number, isPolice = false): BuiltVehicleMesh {
@@ -255,10 +335,8 @@ export class VehicleMeshBuilder {
       }
       this.addBox(bodyGroup, w - 0.2, 0.16, 1.35, 0, clearance + 0.6, -1.25, paintMat);
       this.addBox(bodyGroup, w - 0.22, 0.12, 1.05, 0, clearance + 0.58, 1.45, paintMat);
-      // Open-interior cabin & greenhouse glass
-      this.addOpenCabin(bodyGroup, w, 0.1, 1.82, clearance + 0.56, 0.46, isPolice ? doorWhiteMat : paintMat);
-      this.addBox(bodyGroup, w - 0.3, 0.38, 0.55, 0, clearance + 0.72, -0.78, this.glassMat, false, -0.45);
-      this.addBox(bodyGroup, w - 0.3, 0.35, 0.5, 0, clearance + 0.72, 0.98, this.glassMat, false, 0.42);
+      // Open-interior tapered cabin greenhouse & crisp mirror caps
+      this.addOpenCabin(bodyGroup, w, 0.1, 1.98, clearance + 0.55, 0.47, isPolice ? doorWhiteMat : paintMat, 0.7, 0.82);
       // Side mirrors
       this.addBox(bodyGroup, 0.16, 0.11, 0.18, -w / 2 - 0.04, clearance + 0.64, -0.68, this.darkTrimMat, false);
       this.addBox(bodyGroup, 0.16, 0.11, 0.18, w / 2 + 0.04, clearance + 0.64, -0.68, this.darkTrimMat, false);
@@ -297,9 +375,8 @@ export class VehicleMeshBuilder {
       this.addBox(bodyGroup, w - 0.14, 0.14, 0.28, 0, clearance + 0.1, l / 2 - 0.08, this.darkTrimMat);
       // Racing hood scoop / vent
       this.addBox(bodyGroup, 0.64, 0.08, 0.95, 0, clearance + 0.47, -1.15, this.darkTrimMat, false);
-      // Swept fastback open-interior cabin
-      this.addOpenCabin(bodyGroup, w - 0.06, 0.12, 1.62, clearance + 0.45, 0.4, paintMat);
-      this.addBox(bodyGroup, w - 0.34, 0.36, 0.58, 0, clearance + 0.58, -0.68, this.glassMat, false, -0.58);
+      // Swept fastback open-interior tapered cabin
+      this.addOpenCabin(bodyGroup, w - 0.06, 0.12, 1.85, clearance + 0.44, 0.41, paintMat, 0.62, 0.78);
       // Rear spoiler wing
       this.addBox(bodyGroup, 0.1, 0.22, 0.18, -0.62, clearance + 0.54, l / 2 - 0.28, this.darkTrimMat);
       this.addBox(bodyGroup, 0.1, 0.22, 0.18, 0.62, clearance + 0.54, l / 2 - 0.28, this.darkTrimMat);
@@ -311,9 +388,8 @@ export class VehicleMeshBuilder {
       // High-clearance SUV chassis + rugged trim skirt
       this.addBox(bodyGroup, w - 0.06, 0.64, l - 0.12, 0, clearance + 0.33, 0, paintMat);
       this.addBox(bodyGroup, w + 0.02, 0.16, l - 0.06, 0, clearance + 0.12, 0, this.darkTrimMat);
-      // Long 4-door boxy open cabin
-      this.addOpenCabin(bodyGroup, w + 0.04, 0.42, 2.75, clearance + 0.64, 0.58, paintMat);
-      this.addBox(bodyGroup, w - 0.26, 0.44, 0.42, 0, clearance + 0.88, -0.96, this.glassMat, false, -0.35);
+      // Long 4-door tapered SUV cabin
+      this.addOpenCabin(bodyGroup, w + 0.02, 0.4, 2.86, clearance + 0.63, 0.58, paintMat, 0.84, 0.88);
       // Roof rack rails
       this.addBox(bodyGroup, 0.08, 0.08, 2.3, -0.68, clearance + 1.29, 0.45, this.darkTrimMat, false);
       this.addBox(bodyGroup, 0.08, 0.08, 2.3, 0.68, clearance + 1.29, 0.45, this.darkTrimMat, false);
@@ -378,7 +454,15 @@ export class VehicleMeshBuilder {
     this.addBox(bodyGroup, 0.32, 0.14, 0.08, lx, lightY, rearZ, brakeLightMaterial, false);
     this.addBox(bodyGroup, 0.36, 0.14, 0.04, 0, clearance + 0.24, rearZ + 0.02, this.plateMat, false);
 
-    // Wheels (front pair inside steer pivots)
+      // Wheel arch flares above front & rear wheels for grounded stance
+      const wheelFlareZ = [-spec.wheelBase * 0.5, spec.wheelBase * 0.5];
+      for (const fz of wheelFlareZ) {
+        for (const sx of [-w * 0.5 + 0.03, w * 0.5 - 0.03]) {
+          this.addBox(bodyGroup, 0.09, 0.14, wr * 1.95, sx, clearance + 0.12, fz, this.darkTrimMat, false);
+        }
+      }
+
+      // Wheels (front pair inside steer pivots)
     const wheelWidth = spec.kind === 'sports' ? 0.3 : 0.26;
     const halfTrack = spec.trackWidth / 2;
     const frontAxleZ = -spec.wheelBase / 2;

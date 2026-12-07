@@ -50,9 +50,11 @@ export interface WorldTextures {
   stuccoFacade: THREE.CanvasTexture;
   brickFacade: THREE.CanvasTexture;
   glassFacade: THREE.CanvasTexture;
+  storefrontFacade: THREE.CanvasTexture;
   stuccoEmissive: THREE.CanvasTexture;
   brickEmissive: THREE.CanvasTexture;
   glassEmissive: THREE.CanvasTexture;
+  storefrontEmissive: THREE.CanvasTexture;
   industrialFacade: THREE.CanvasTexture;
   woodCrate: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
@@ -78,9 +80,11 @@ export class TextureFactory {
     const stuccoFacade = track(this.createWindowFacadeTexture('#c9b08e', '#9c8364', 101));
     const brickFacade = track(this.createBrickFacadeTexture(202));
     const glassFacade = track(this.createGlassOfficeTexture(303));
-    const stuccoEmissive = track(this.createWindowEmissiveMask(4, 4, 22, 24, 44, 46, 1101, 0.56));
-    const brickEmissive = track(this.createWindowEmissiveMask(4, 4, 24, 22, 48, 44, 1202, 0.52));
+    const storefrontFacade = track(this.createStorefrontGlassTexture(355));
+    const stuccoEmissive = track(this.createWindowEmissiveMask(4, 4, 22, 24, 44, 46, 1101, 0.4));
+    const brickEmissive = track(this.createWindowEmissiveMask(4, 4, 24, 22, 48, 44, 1202, 0.38));
     const glassEmissive = track(this.createGlassEmissiveMask(6, 6, 1303));
+    const storefrontEmissive = track(this.createStorefrontEmissiveMask(355));
     const industrialFacade = track(this.createIndustrialTexture(404));
     const woodCrate = track(this.createCrateTexture(505));
     const concrete = track(this.createConcreteTexture(606));
@@ -97,9 +101,11 @@ export class TextureFactory {
       stuccoFacade,
       brickFacade,
       glassFacade,
+      storefrontFacade,
       stuccoEmissive,
       brickEmissive,
       glassEmissive,
+      storefrontEmissive,
       industrialFacade,
       woodCrate,
       concrete,
@@ -202,33 +208,39 @@ export class TextureFactory {
     const [canvas, ctx] = makeCanvas(size, size);
     const rand = mulberry32(55);
 
-    ctx.fillStyle = '#a49f94';
+    ctx.fillStyle = '#b6b0a6';
     ctx.fillRect(0, 0, size, size);
 
-    for (let i = 0; i < 2500; i++) {
+    // Large architectural limestone flags (2x2 major panels, subtle micro-variation)
+    const tile = 128;
+    for (let ty = 0; ty < size; ty += tile) {
+      for (let tx = 0; tx < size; tx += tile) {
+        const shift = Math.floor((rand() - 0.5) * 9);
+        ctx.fillStyle = `rgb(${180 + shift}, ${175 + shift}, ${166 + shift})`;
+        ctx.fillRect(tx, ty, tile, tile);
+      }
+    }
+
+    for (let i = 0; i < 3600; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const v = 140 + Math.floor(rand() * 38);
-      ctx.fillStyle = `rgb(${v}, ${v - 4}, ${v - 10})`;
+      const v = 156 + Math.floor(rand() * 34);
+      ctx.fillStyle = `rgba(${v}, ${v - 4}, ${v - 8}, 0.55)`;
       ctx.fillRect(x, y, 2, 2);
     }
 
-    // Concrete slab joints
-    ctx.strokeStyle = 'rgba(65, 62, 56, 0.55)';
-    ctx.lineWidth = 3;
-    for (let p = 0; p <= size; p += 64) {
-      ctx.beginPath();
-      ctx.moveTo(p, 0);
-      ctx.lineTo(p, size);
-      ctx.stroke();
+    // Softly recessed expansion joints (natural limestone look, avoids harsh grid noise)
+    for (let p = 0; p < size; p += tile) {
+      ctx.fillStyle = 'rgba(226, 222, 214, 0.22)';
+      ctx.fillRect(p + 2, 0, 2, size);
+      ctx.fillRect(0, p + 2, size, 2);
 
-      ctx.beginPath();
-      ctx.moveTo(0, p);
-      ctx.lineTo(size, p);
-      ctx.stroke();
+      ctx.fillStyle = 'rgba(72, 68, 62, 0.24)';
+      ctx.fillRect(p, 0, 2, size);
+      ctx.fillRect(0, p, size, 2);
     }
 
-    return finalizeTexture(canvas, 4, 4);
+    return finalizeTexture(canvas, 6, 6);
   }
 
   private static createGrassTexture(): THREE.CanvasTexture {
@@ -309,9 +321,11 @@ export class TextureFactory {
     const cellH = size / rows;
 
     for (let r = 0; r < rows; r++) {
-      // Floor cornice stripe
+      // Floor stone stringcourse stripe with highlight + shadow
       ctx.fillStyle = trimHex;
-      ctx.fillRect(0, r * cellH, size, 10);
+      ctx.fillRect(0, r * cellH, size, 12);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(0, r * cellH + 12, size, 4);
 
       for (let c = 0; c < cols; c++) {
         const wx = c * cellW + 22;
@@ -319,27 +333,40 @@ export class TextureFactory {
         const ww = cellW - 44;
         const wh = cellH - 46;
 
-        // Frame
-        ctx.fillStyle = '#403932';
+        // Deep masonry reveal shadow
+        ctx.fillStyle = 'rgba(18, 15, 12, 0.35)';
+        ctx.fillRect(wx - 6, wy - 6, ww + 12, wh + 14);
+
+        // Dark bronze outer casing
+        ctx.fillStyle = '#332e29';
         ctx.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
 
-        // Glass interior (warm lit or cool shaded)
+        // Glass interior (warm interior gradient or cool sky reflection)
         const lit = rand() > 0.65;
-        ctx.fillStyle = lit ? '#e0b878' : '#2a3744';
+        const wGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+        if (lit) {
+          wGrad.addColorStop(0, '#f3d28e');
+          wGrad.addColorStop(1, '#c48d46');
+        } else {
+          wGrad.addColorStop(0, '#364b5e');
+          wGrad.addColorStop(1, '#1a2530');
+        }
+        ctx.fillStyle = wGrad;
         ctx.fillRect(wx, wy, ww, wh);
 
-        // Reflection slash
-        ctx.fillStyle = lit ? 'rgba(255, 245, 210, 0.35)' : 'rgba(145, 185, 215, 0.22)';
-        ctx.fillRect(wx + 4, wy + 4, ww * 0.42, wh - 8);
+        // Glazing sky highlight slash
+        ctx.fillStyle = lit ? 'rgba(255, 248, 220, 0.38)' : 'rgba(165, 205, 235, 0.22)';
+        ctx.fillRect(wx + 4, wy + 4, ww * 0.38, wh - 8);
 
         // Mullion crossbars
-        ctx.fillStyle = '#332d28';
+        ctx.fillStyle = '#26221e';
         ctx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
         ctx.fillRect(wx, wy + wh * 0.52, ww, 4);
 
-        // Window sill
-        ctx.fillStyle = '#d7cab6';
-        ctx.fillRect(wx - 6, wy + wh + 2, ww + 12, 7);
+        // Stone window header & sill
+        ctx.fillStyle = '#ded3c1';
+        ctx.fillRect(wx - 7, wy - 10, ww + 14, 7);
+        ctx.fillRect(wx - 6, wy + wh + 2, ww + 12, 8);
       }
     }
 
@@ -378,14 +405,20 @@ export class TextureFactory {
         const ww = cellW - 48;
         const wh = cellH - 44;
 
-        ctx.fillStyle = '#bfb4a4';
-        ctx.fillRect(wx - 5, wy - 9, ww + 10, 9);
-        ctx.fillRect(wx - 5, wy + wh, ww + 10, 6);
+        ctx.fillStyle = '#cdc3b4';
+        ctx.fillRect(wx - 6, wy - 10, ww + 12, 10);
+        ctx.fillRect(wx - 6, wy + wh, ww + 12, 7);
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(wx - 4, wy + wh + 7, ww + 8, 4);
 
-        ctx.fillStyle = rand() > 0.72 ? '#e5be7d' : '#242e38';
+        const lit = rand() > 0.72;
+        ctx.fillStyle = lit ? '#e8c07a' : '#212c38';
         ctx.fillRect(wx, wy, ww, wh);
-        ctx.fillStyle = '#473c35';
+        ctx.fillStyle = lit ? 'rgba(255,244,210,0.32)' : 'rgba(135,175,210,0.18)';
+        ctx.fillRect(wx + 3, wy + 3, ww * 0.4, wh - 6);
+        ctx.fillStyle = '#382f2a';
         ctx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
+        ctx.fillRect(wx, wy + wh * 0.48, ww, 3);
       }
     }
 
@@ -463,7 +496,7 @@ export class TextureFactory {
       ctx.fill();
     }
 
-    return finalizeTexture(canvas, 2, 1);
+    return finalizeTexture(canvas, 1, 1);
   }
 
   private static createCrateTexture(seed: number): THREE.CanvasTexture {
@@ -548,16 +581,28 @@ export class TextureFactory {
         const wh = cellH - insetH512 * scale;
 
         const warmth = rand();
-        ctx.fillStyle =
-          warmth > 0.72
-            ? '#ffe6a8'
-            : warmth > 0.35
-              ? '#ffc56b'
-              : '#cfe4ff';
+        const wGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+        if (warmth > 0.72) {
+          wGrad.addColorStop(0, '#f2d08c');
+          wGrad.addColorStop(1, '#9e6c32');
+        } else if (warmth > 0.35) {
+          wGrad.addColorStop(0, '#e2a658');
+          wGrad.addColorStop(1, '#7c4c22');
+        } else {
+          wGrad.addColorStop(0, '#9fc8ee');
+          wGrad.addColorStop(1, '#486c8c');
+        }
+        ctx.fillStyle = wGrad;
         ctx.fillRect(wx, wy, ww, wh);
 
+        // Subtle partial blind/curtain on ~40% of lit panes
+        if (rand() > 0.58) {
+          ctx.fillStyle = 'rgba(18, 16, 14, 0.52)';
+          ctx.fillRect(wx, wy, ww, wh * 0.36);
+        }
+
         // Dark mullion silhouette inside lit window
-        ctx.fillStyle = '#181410';
+        ctx.fillStyle = '#14110d';
         ctx.fillRect(wx + ww * 0.5 - 1, wy, 2, wh);
         ctx.fillRect(wx, wy + wh * 0.52, ww, 2);
       }
@@ -583,7 +628,7 @@ export class TextureFactory {
     const ch = size / rows;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        if (rand() > 0.64) continue;
+        if (rand() > 0.48) continue;
         const x = c * cw + 4 * scale;
         const y = r * ch + 4 * scale;
         const w = cw - 8 * scale;
@@ -591,13 +636,101 @@ export class TextureFactory {
         const tone = rand();
         ctx.fillStyle =
           tone > 0.65
-            ? '#ffd789'
+            ? '#e8c47a'
             : tone > 0.3
-              ? '#b7e6ff'
-              : '#ffe8b8';
+              ? '#9ed0f0'
+              : '#efd9a8';
         ctx.fillRect(x, y, w, h);
+        // Venetian blind / floor slab subtlety so skyscrapers aren't solid neon blocks
+        ctx.fillStyle = 'rgba(20, 24, 32, 0.26)';
+        ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
       }
     }
+
+    return finalizeTexture(canvas, 1, 1);
+  }
+
+  private static createStorefrontGlassTexture(seed: number): THREE.CanvasTexture {
+    const w = 256;
+    const h = 128;
+    const [canvas, ctx] = makeCanvas(w, h);
+    const rand = mulberry32(seed);
+
+    // Rich dark interior glass backdrop with subtle warm overhead shop interior depth
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    baseGrad.addColorStop(0, '#18242e');
+    baseGrad.addColorStop(0.28, '#283c4c');
+    baseGrad.addColorStop(0.66, '#1f2d38');
+    baseGrad.addColorStop(1, '#12181f');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle warm interior depth glow under soffit & display silhouette blocks
+    const warmGrad = ctx.createLinearGradient(0, 12, 0, h * 0.72);
+    warmGrad.addColorStop(0, 'rgba(255, 208, 138, 0.28)');
+    warmGrad.addColorStop(1, 'rgba(255, 196, 120, 0.04)');
+    ctx.fillStyle = warmGrad;
+    ctx.fillRect(10, 14, w - 20, h * 0.62);
+
+    // Display silhouette depth shapes (counters/racks faintly visible inside)
+    ctx.fillStyle = 'rgba(10, 14, 18, 0.42)';
+    for (let sx = 18; sx < w - 30; sx += 44) {
+      const sh = 24 + Math.floor(rand() * 20);
+      ctx.fillRect(sx, h - 18 - sh, 28, sh);
+    }
+
+    // Crisp diagonal glass sky specular reflection streak
+    ctx.fillStyle = 'rgba(176, 218, 248, 0.16)';
+    ctx.beginPath();
+    ctx.moveTo(28, 4);
+    ctx.lineTo(74, 4);
+    ctx.lineTo(36, h - 8);
+    ctx.lineTo(10, h - 8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(148, 4);
+    ctx.lineTo(176, 4);
+    ctx.lineTo(142, h - 8);
+    ctx.lineTo(122, h - 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Vertical slender window muntin dividers + bottom dark kickplate
+    ctx.fillStyle = '#20262c';
+    ctx.fillRect(w * 0.33 - 2, 0, 4, h);
+    ctx.fillRect(w * 0.67 - 2, 0, 4, h);
+    ctx.fillRect(0, h - 14, w, 14);
+
+    return finalizeTexture(canvas, 1, 1);
+  }
+
+  private static createStorefrontEmissiveMask(seed: number): THREE.CanvasTexture {
+    const w = 256;
+    const h = 128;
+    const [canvas, ctx] = makeCanvas(w, h);
+    const rand = mulberry32(seed + 19);
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+
+    // Warm overhead boutique ceiling light glow (framed by vertical panes, dark silhouettes)
+    const glow = ctx.createLinearGradient(0, 10, 0, h * 0.78);
+    glow.addColorStop(0, '#ffcf86');
+    glow.addColorStop(0.55, '#c48642');
+    glow.addColorStop(1, '#20140a');
+    ctx.fillStyle = glow;
+    ctx.fillRect(8, 12, w - 16, h * 0.74);
+
+    ctx.fillStyle = '#0c0a08';
+    ctx.fillRect(w * 0.33 - 2, 0, 4, h);
+    ctx.fillRect(w * 0.67 - 2, 0, 4, h);
+    for (let sx = 18; sx < w - 30; sx += 44) {
+      const sh = 24 + Math.floor(rand() * 20);
+      ctx.fillRect(sx, h - 18 - sh, 28, sh);
+    }
+    ctx.fillRect(0, h - 14, w, 14);
 
     return finalizeTexture(canvas, 1, 1);
   }

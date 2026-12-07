@@ -10,19 +10,33 @@ import { PlayerCharacter, type PlayerActivityAnim } from './PlayerCharacter.ts';
 const CAPSULE_RADIUS = 0.34;
 const CAPSULE_HALF_HEIGHT = 0.56;
 const CAPSULE_BOTTOM_OFFSET = CAPSULE_RADIUS + CAPSULE_HALF_HEIGHT; // 0.90m
-const CONTROLLER_SKIN_OFFSET = 0.02;
+const CONTROLLER_SKIN_OFFSET = 0.025;
 
-const WALK_SPEED = 5.0;
-const SPRINT_SPEED = 9.0;
+const WALK_SPEED = 2.45;
+const RUN_SPEED = 5.35;
+const SPRINT_SPEED = 8.65;
+const AIM_FWD_SPEED = 2.6;
+const STRAFE_SPEED = 2.65;
+const BACK_SPEED = 2.25;
+
 const JUMP_SPEED = 8.4;
-const GRAVITY = -22.0;
-const GROUND_ACCEL = 30.0;
-const AIR_ACCEL = 10.0;
+const GRAVITY_UP = -22.5;
+const GRAVITY_DOWN = -26.5;
+const GROUND_ACCEL = 12.2;
+const HIGH_SPEED_ACCEL = 8.6;
+const GROUND_DECEL = 14.2;
+const LATERAL_DAMP = 14.5;
+const KNOCKBACK_DECEL = 3.4;
+const AIR_ACCEL = 7.2;
 
-function lerpAngle(current: number, target: number, factor: number): number {
+function wrapAngleDiff(current: number, target: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
-  return current + diff * Math.min(1, factor);
+  return diff;
+}
+
+function lerpAngle(current: number, target: number, factor: number): number {
+  return current + wrapAngleDiff(current, target) * Math.min(1, factor);
 }
 
 export class PlayerController {
@@ -34,23 +48,52 @@ export class PlayerController {
   private audio: AudioSystem;
 
   private pos = new THREE.Vector3();
+  private prevPos = new THREE.Vector3();
+  private interpPos = new THREE.Vector3();
   private vel = new THREE.Vector3();
   private facingYaw = 0;
+  private prevFacingYaw = 0;
+  private interpYaw = 0;
+  private lastTurnRate = 0;
 
   private grounded = true;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
+  private jumpLockTimer = 0;
+  private jumpAnimTimer = 0;
+  private landTimer = 0;
+  private startMoveTimer = 0;
+  private stopMoveTimer = 0;
+  private hitReactTimer = 0;
+  private knockbackTimer = 0;
+  private deathTimer = 0;
+  private visualStepOffsetY = 0;
+  private skinOffsetBlend = 1;
   private sprintExhausted = false;
+  private walkSlowMode = false;
+  private wasMovingInput = false;
+  private isSprintingActive = false;
+  private hasMoveInputLast = false;
+  private lastFootstepTriggerDt = 0;
+  private lastAlpha = 1;
+  private readonly npcFilterFn: (collider: RAPIER.Collider) => boolean;
 
   private stamina = 100;
   private health = 100;
   private money = 0;
   private inVehicle = false;
+  private aiming = false;
+  private aimingGunKind: 'pistol' | 'smg' | null = null;
   private seatedReturnPos: { x: number; y: number; z: number; yaw: number } | null = null;
   private punchCooldown = 0;
   private healthRegenDelay = 0;
   private currentSurface: SurfaceType = 'PLAZA';
+  private lastMovementState: MovementState = 'IDLE';
   private spawnPoint: { x: number; y: number; z: number; yaw: number };
+
+  public onMoneyChange?: (money: number) => void;
+  public onDamageTaken?: (amount: number, newHealth: number) => void;
+  public onWastedCompleted?: () => void;
 
   constructor(
     scene: THREE.Scene,
@@ -76,10 +119,15 @@ export class PlayerController {
     this.body = created.body;
     this.collider = created.collider;
     this.controller = physics.createCharacterController();
+    this.npcFilterFn = (col: RAPIER.Collider) => !this.physics.isNpcCollider(col.handle);
 
     this.pos.set(spawn.x, startCenterY, spawn.z);
+    this.prevPos.copy(this.pos);
+    this.interpPos.copy(this.pos);
     this.facingYaw = spawn.yaw;
-    this.syncVisualPosition();
+    this.prevFacingYaw = spawn.yaw;
+    this.interpYaw = spawn.yaw;
+    this.syncVisualPosition(1);
   }
 
   public getDimensions(): { halfHeight: number; radius: number } {
@@ -90,56 +138,138 @@ export class PlayerController {
     return this.inVehicle;
   }
 
+  public isDead(): boolean {
+    return this.deathTimer > 0;
+  }
+
+  public setWalkMode(enabled: boolean): void {
+    this.walkSlowMode = enabled;
+  }
+
+  public toggleWalkMode(): boolean {
+    this.walkSlowMode = !this.walkSlowMode;
+    return this.walkSlowMode;
+  }
+
+  public isWalkMode(): boolean {
+    return this.walkSlowMode;
+  }
+
+  public setAiming(aiming: boolean, gunKind: 'pistol' | 'smg' | null): void {
+    this.aiming = aiming && this.deathTimer <= 0 && !this.inVehicle;
+    this.aimingGunKind = gunKind;
+    this.character.setAimState(this.aiming, gunKind);
+  }
+
+  public isAiming(): boolean {
+    return this.aiming;
+  }
+
+  public faceCameraImmediately(yaw: number): void {
+    this.facingYaw = yaw;
+    this.character.root.rotation.y = yaw;
+  }
+
   public enterVehicle(vx: number, vy: number, vz: number, vyaw: number): void {
     this.inVehicle = true;
+    this.aiming = false;
+    this.character.setAimState(false, this.aimingGunKind);
     this.vel.set(0, 0, 0);
     this.grounded = true;
+    this.knockbackTimer = 0;
+    this.jumpLockTimer = 0;
+    this.visualStepOffsetY = 0;
     this.character.root.visible = false;
     this.syncInsideVehicle(vx, vy, vz, vyaw);
+    this.prevPos.copy(this.pos);
+    this.interpPos.copy(this.pos);
+    this.prevFacingYaw = this.facingYaw;
+    this.interpYaw = this.facingYaw;
   }
 
   public syncInsideVehicle(vx: number, vy: number, vz: number, vyaw: number): void {
-    // Keep kinematic capsule inside vehicle center (excluded by driving casts)
     this.pos.set(vx, vy + CAPSULE_BOTTOM_OFFSET, vz);
+    this.prevPos.copy(this.pos);
+    this.interpPos.copy(this.pos);
     this.facingYaw = vyaw;
+    this.prevFacingYaw = vyaw;
+    this.interpYaw = vyaw;
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
     this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
   }
 
   public exitVehicleAt(x: number, y: number, z: number, yaw: number): void {
     this.inVehicle = false;
     this.pos.set(x, y + CAPSULE_BOTTOM_OFFSET, z);
+    this.prevPos.copy(this.pos);
+    this.interpPos.copy(this.pos);
     this.vel.set(0, 0, 0);
     this.facingYaw = yaw;
+    this.prevFacingYaw = yaw;
+    this.interpYaw = yaw;
     this.grounded = true;
+    this.knockbackTimer = 0;
+    this.jumpLockTimer = 0;
+    this.visualStepOffsetY = 0;
+    this.skinOffsetBlend = 1;
     this.character.root.visible = true;
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
     this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
-    this.syncVisualPosition();
+    this.syncVisualPosition(1);
   }
 
   public respawn(): void {
     const startCenterY = this.spawnPoint.y + CAPSULE_BOTTOM_OFFSET;
     this.inVehicle = false;
+    this.aiming = false;
+    this.deathTimer = 0;
+    this.hitReactTimer = 0;
+    this.knockbackTimer = 0;
+    this.jumpLockTimer = 0;
+    this.jumpAnimTimer = 0;
+    this.landTimer = 0;
+    this.visualStepOffsetY = 0;
+    this.skinOffsetBlend = 1;
     this.character.root.visible = true;
+    this.character.triggerRevive();
+    this.collider.setEnabled(true);
     this.pos.set(this.spawnPoint.x, startCenterY, this.spawnPoint.z);
+    this.prevPos.copy(this.pos);
+    this.interpPos.copy(this.pos);
     this.vel.set(0, 0, 0);
     this.facingYaw = this.spawnPoint.yaw;
+    this.prevFacingYaw = this.spawnPoint.yaw;
+    this.interpYaw = this.spawnPoint.yaw;
     this.grounded = true;
     this.health = 100;
     this.stamina = 100;
     this.sprintExhausted = false;
     this.punchCooldown = 0;
     this.healthRegenDelay = 0;
-    this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
-    this.syncVisualPosition();
+    this.lastMovementState = 'IDLE';
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
+    this.syncVisualPosition(1);
   }
 
   public teleportTo(x: number, feetY: number, z: number, yaw = this.facingYaw): void {
     this.pos.set(x, feetY + CAPSULE_BOTTOM_OFFSET, z);
+    this.prevPos.copy(this.pos);
+    this.interpPos.copy(this.pos);
     this.vel.set(0, 0, 0);
     this.facingYaw = yaw;
+    this.prevFacingYaw = yaw;
+    this.interpYaw = yaw;
     this.grounded = true;
+    this.jumpLockTimer = 0;
+    this.jumpAnimTimer = 0;
+    this.landTimer = 0;
+    this.deathTimer = 0;
+    this.hitReactTimer = 0;
+    this.knockbackTimer = 0;
+    this.visualStepOffsetY = 0;
+    this.skinOffsetBlend = 1;
     this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
-    this.syncVisualPosition();
+    this.syncVisualPosition(1);
   }
 
   public getForwardVector(): { x: number; z: number } {
@@ -149,25 +279,69 @@ export class PlayerController {
     };
   }
 
-  public tryStartPunch(): boolean {
-    if (this.inVehicle || this.punchCooldown > 0) return false;
-    this.punchCooldown = 0.42;
-    this.character.triggerPunch();
+  public tryStartPunch(weaponKind: 'fists' | 'bat' = 'fists'): boolean {
+    if (this.inVehicle || this.deathTimer > 0 || this.punchCooldown > 0) return false;
+    this.punchCooldown = weaponKind === 'bat' ? 0.5 : 0.36;
+    this.character.triggerPunch(weaponKind);
     this.audio.playPunchSwing();
     return true;
   }
 
-  public takeDamage(amount: number): boolean {
+  public takeDamage(amount: number, attackerX?: number, attackerZ?: number): boolean {
+    if (this.deathTimer > 0) return false;
     this.health = Math.max(0, this.health - amount);
     this.healthRegenDelay = 4.5;
+    this.onDamageTaken?.(amount, this.health);
+
+    if (attackerX !== undefined && attackerZ !== undefined && !this.inVehicle) {
+      const kx = this.pos.x - attackerX;
+      const kz = this.pos.z - attackerZ;
+      const len = Math.hypot(kx, kz) || 1;
+      const impulse = this.health <= 0 ? 5.2 : 4.2;
+      this.vel.x += (kx / len) * impulse;
+      this.vel.z += (kz / len) * impulse;
+      this.knockbackTimer = Math.max(this.knockbackTimer, 0.28);
+    }
+
     if (this.health <= 0) {
-      this.respawn();
+      this.deathTimer = 1.55;
+      this.aiming = false;
+      this.character.setAimState(false, this.aimingGunKind);
+      this.character.triggerDeath();
       return true;
     }
+
+    this.hitReactTimer = 0.28;
+    this.character.triggerHitReact();
     return false;
   }
 
-  public onMoneyChange?: (money: number) => void;
+  public applyExternalImpulse(vx: number, vy: number, vz: number, knockDurationSec = 0.34): void {
+    if (this.inVehicle || this.deathTimer > 0) return;
+    this.vel.x = THREE.MathUtils.clamp(this.vel.x + vx, -14, 14);
+    this.vel.z = THREE.MathUtils.clamp(this.vel.z + vz, -14, 14);
+    this.vel.y = Math.max(this.vel.y, vy);
+    this.knockbackTimer = Math.max(this.knockbackTimer, knockDurationSec);
+    if (vy > 1.2) {
+      this.grounded = false;
+      this.jumpLockTimer = Math.max(this.jumpLockTimer, 0.1);
+    }
+  }
+
+  /**
+   * Soft pedestrian-shoulder displacement without teleporting through static obstacles.
+   */
+  public applySoftSeparation(pushX: number, pushZ: number): void {
+    if (this.inVehicle || this.deathTimer > 0 || (Math.abs(pushX) < 1e-5 && Math.abs(pushZ) < 1e-5)) return;
+    this.controller.disableSnapToGround();
+    this.controller.computeColliderMovement(this.collider, { x: pushX, y: 0, z: pushZ }, undefined, undefined, this.npcFilterFn);
+    const corrected = this.controller.computedMovement();
+    this.pos.x += corrected.x;
+    this.pos.z += corrected.z;
+    this.interpPos.x = THREE.MathUtils.lerp(this.prevPos.x, this.pos.x, this.lastAlpha);
+    this.interpPos.z = THREE.MathUtils.lerp(this.prevPos.z, this.pos.z, this.lastAlpha);
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
+  }
 
   public addMoney(delta: number): void {
     this.money = Math.max(0, this.money + Math.round(delta));
@@ -179,6 +353,7 @@ export class PlayerController {
   }
 
   public heal(healthDelta: number, staminaDelta = 0): void {
+    if (this.deathTimer > 0) return;
     if (healthDelta > 0) {
       this.health = Math.min(100, this.health + healthDelta);
     }
@@ -247,42 +422,98 @@ export class PlayerController {
   }
 
   public getCameraTarget(out: THREE.Vector3): THREE.Vector3 {
-    // Upper torso / shoulder height (~1.52m above feet)
-    return out.set(this.pos.x, this.pos.y + 0.62, this.pos.z);
+    const heightAdj = this.aiming ? 0.66 : 0.6;
+    return out.set(this.interpPos.x, this.interpPos.y + this.visualStepOffsetY + heightAdj, this.interpPos.z);
   }
 
   public getPosition(): THREE.Vector3 {
     return this.pos;
   }
 
-  public update(dt: number, input: InputManager, cameraYaw: number): void {
+  public update(dt: number, input: InputManager, cameraYaw: number, staminaDrainScale = 1.0): void {
+    const axes = input.getAxes();
+    const wantsJump = input.consumeJump();
+    this.stepPhysics(dt, axes, wantsJump, cameraYaw, staminaDrainScale);
+    this.renderUpdate(dt, 1.0);
+  }
+
+  /**
+   * Authoritative fixed-timestep kinematics & collision step.
+   */
+  public stepPhysics(
+    dt: number,
+    axes: { forward: number; right: number; sprint: boolean },
+    wantsJump: boolean,
+    cameraYaw: number,
+    staminaDrainScale = 1.0,
+  ): void {
+    this.prevPos.copy(this.pos);
+    this.prevFacingYaw = this.facingYaw;
+    this.lastFootstepTriggerDt = dt;
+
     this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    this.hitReactTimer = Math.max(0, this.hitReactTimer - dt);
+    this.knockbackTimer = Math.max(0, this.knockbackTimer - dt);
+    this.landTimer = Math.max(0, this.landTimer - dt);
+    this.jumpLockTimer = Math.max(0, this.jumpLockTimer - dt);
+    this.jumpAnimTimer = Math.max(0, this.jumpAnimTimer - dt);
+    this.startMoveTimer = Math.max(0, this.startMoveTimer - dt);
+    this.stopMoveTimer = Math.max(0, this.stopMoveTimer - dt);
+    this.visualStepOffsetY *= Math.exp(-24 * dt);
+    if (Math.abs(this.visualStepOffsetY) < 0.001) this.visualStepOffsetY = 0;
+
+    if (this.deathTimer > 0) {
+      this.deathTimer = Math.max(0, this.deathTimer - dt);
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, 0, 1 - Math.exp(-8 * dt));
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, 0, 1 - Math.exp(-8 * dt));
+      this.vel.y = Math.max(-32, this.vel.y + GRAVITY_DOWN * dt);
+      this.controller.enableSnapToGround(0.24);
+      this.controller.computeColliderMovement(
+        this.collider,
+        { x: this.vel.x * dt, y: this.vel.y * dt, z: this.vel.z * dt },
+        undefined,
+        undefined,
+        this.npcFilterFn,
+      );
+      const corrected = this.controller.computedMovement();
+      this.pos.x += corrected.x;
+      this.pos.y += corrected.y;
+      this.pos.z += corrected.z;
+      this.grounded = this.controller.computedGrounded();
+      if (this.grounded && this.vel.y < 0) this.vel.y = 0;
+      this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
+      this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
+      this.lastMovementState = 'DEAD';
+      if (this.deathTimer === 0) {
+        this.respawn();
+        this.onWastedCompleted?.();
+      }
+      return;
+    }
+
     this.healthRegenDelay = Math.max(0, this.healthRegenDelay - dt);
     if (this.healthRegenDelay <= 0 && this.health < 100) {
       this.health = Math.min(100, this.health + 4.5 * dt);
     }
 
-    const axes = input.getAxes();
-    const wantsJump = input.consumeJump();
-
     if (this.isSitting()) {
       if (Math.abs(axes.forward) > 0.1 || Math.abs(axes.right) > 0.1 || wantsJump) {
         this.standUp();
       } else {
-        this.character.update(dt, 0, 0, 'IDLE');
+        this.lastMovementState = 'IDLE';
         return;
       }
     } else if (this.character.getActivityAnimation() !== 'none') {
       if (Math.abs(axes.forward) > 0.1 || Math.abs(axes.right) > 0.1 || wantsJump) {
         this.character.setActivityAnimation('none');
       } else {
-        this.character.update(dt, 0, 0, 'IDLE');
+        this.lastMovementState = 'IDLE';
         return;
       }
     }
 
     if (wantsJump) {
-      this.jumpBufferTimer = 0.13;
+      this.jumpBufferTimer = 0.14;
     } else {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
@@ -301,21 +532,35 @@ export class PlayerController {
 
     let moveX = forwardX * axes.forward + rightX * axes.right;
     let moveZ = forwardZ * axes.forward + rightZ * axes.right;
-    const moveLen = Math.hypot(moveX, moveZ);
-    const hasMoveInput = moveLen > 0.001;
+    const rawMag = Math.min(1, Math.hypot(moveX, moveZ));
+    const hasMoveInput = rawMag > 0.04;
+    this.hasMoveInputLast = hasMoveInput;
 
     if (hasMoveInput) {
-      moveX /= moveLen;
-      moveZ /= moveLen;
+      const mLen = Math.hypot(moveX, moveZ);
+      moveX /= mLen;
+      moveZ /= mLen;
+    } else {
+      moveX = 0;
+      moveZ = 0;
     }
 
-    // Stamina & sprint state
-    const canSprint = !this.sprintExhausted && this.stamina > 0;
-    const isSprinting = axes.sprint && hasMoveInput && canSprint;
-    const currentHorizSpeed = Math.hypot(this.vel.x, this.vel.z);
+    const curHorizSpeed = Math.hypot(this.vel.x, this.vel.z);
+    if (hasMoveInput && !this.wasMovingInput && curHorizSpeed < 0.7 && this.grounded) {
+      this.startMoveTimer = 0.18;
+      this.stopMoveTimer = 0;
+    } else if (!hasMoveInput && this.wasMovingInput && curHorizSpeed > 0.7 && this.grounded) {
+      this.stopMoveTimer = 0.22;
+      this.startMoveTimer = 0;
+    }
+    this.wasMovingInput = hasMoveInput;
 
-    if (isSprinting && currentHorizSpeed > WALK_SPEED * 0.6) {
-      this.stamina = Math.max(0, this.stamina - 12 * dt);
+    const canSprint = !this.sprintExhausted && this.stamina > 0 && !this.aiming;
+    const isSprinting = axes.sprint && hasMoveInput && canSprint;
+    this.isSprintingActive = isSprinting;
+
+    if (isSprinting && curHorizSpeed > RUN_SPEED * 0.65) {
+      this.stamina = Math.max(0, this.stamina - 11.5 * staminaDrainScale * dt);
       if (this.stamina <= 0.5) {
         this.sprintExhausted = true;
       }
@@ -326,66 +571,185 @@ export class PlayerController {
       }
     }
 
-    const targetSpeed = hasMoveInput ? (isSprinting ? SPRINT_SPEED : WALK_SPEED) : 0;
-    const targetVx = moveX * targetSpeed;
-    const targetVz = moveZ * targetSpeed;
+    let targetSpeed = 0;
+    if (hasMoveInput) {
+      if (this.aiming) {
+        targetSpeed =
+          axes.forward < -0.3 ? BACK_SPEED : Math.abs(axes.right) > 0.4 ? STRAFE_SPEED : AIM_FWD_SPEED;
+      } else if (isSprinting) {
+        targetSpeed = SPRINT_SPEED;
+      } else if (this.walkSlowMode || rawMag < 0.52) {
+        targetSpeed = WALK_SPEED * Math.max(0.65, Math.min(1, rawMag / 0.52));
+      } else {
+        targetSpeed = RUN_SPEED;
+      }
+    }
 
-    const accel = this.grounded ? GROUND_ACCEL : AIR_ACCEL;
-    const lerpFactor = Math.min(1, accel * dt);
-    this.vel.x = THREE.MathUtils.lerp(this.vel.x, targetVx, lerpFactor);
-    this.vel.z = THREE.MathUtils.lerp(this.vel.z, targetVz, lerpFactor);
+    // Coupled facing + momentum steering (eliminates sideways skating on turns!)
+    const prevYaw = this.facingYaw;
+    if (this.knockbackTimer > 0) {
+      // Staggered / car-struck knockback: preserve impulse while friction gradually catches up
+      const decel = this.grounded ? KNOCKBACK_DECEL : AIR_ACCEL * 0.35;
+      const damp = Math.exp(-decel * dt);
+      this.vel.x *= damp;
+      this.vel.z *= damp;
+      if (hasMoveInput) {
+        this.vel.x += moveX * 4.5 * dt;
+        this.vel.z += moveZ * 4.5 * dt;
+      }
+    } else if (this.aiming) {
+      // Combat strafe mode: face camera aim cleanly & accelerate omnidirectionally
+      this.facingYaw = lerpAngle(this.facingYaw, cameraYaw, 1 - Math.exp(-18 * dt));
+      const rate = this.grounded ? (hasMoveInput ? 14.0 : 14.5) : AIR_ACCEL;
+      const f = 1 - Math.exp(-rate * dt);
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, moveX * targetSpeed, f);
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, moveZ * targetSpeed, f);
+    } else if (hasMoveInput) {
+      const targetYaw = Math.atan2(-moveX, -moveZ);
+      const angDiff = Math.abs(wrapAngleDiff(this.facingYaw, targetYaw));
+      const pivotBrake = this.grounded && curHorizSpeed > 2.0 && angDiff > 2.05;
 
-    // Jump execution
+      if (pivotBrake) {
+        // Sharp >118 deg reversal: crisp plant brake & fast pivot without moonwalking backward
+        this.facingYaw = lerpAngle(this.facingYaw, targetYaw, 1 - Math.exp(-16.5 * dt));
+        const brakeFactor = Math.exp(-18.5 * dt);
+        this.vel.x *= brakeFactor;
+        this.vel.z *= brakeFactor;
+      } else {
+        const speedRatio = Math.min(1, curHorizSpeed / SPRINT_SPEED);
+        const turnRate = angDiff > 1.7 ? 14.2 : THREE.MathUtils.lerp(15.2, 9.6, speedRatio);
+        this.facingYaw = lerpAngle(this.facingYaw, targetYaw, 1 - Math.exp(-turnRate * dt));
+
+        if (this.grounded) {
+          // Steer horizontal velocity along turned facing forward axis, quickly bleeding lateral slip
+          const fwdX = -Math.sin(this.facingYaw);
+          const fwdZ = -Math.cos(this.facingYaw);
+          const rgtX = Math.cos(this.facingYaw);
+          const rgtZ = -Math.sin(this.facingYaw);
+          const curFwd = this.vel.x * fwdX + this.vel.z * fwdZ;
+          const curLat = this.vel.x * rgtX + this.vel.z * rgtZ;
+          const accelRate = targetSpeed > RUN_SPEED + 0.5 ? HIGH_SPEED_ACCEL : GROUND_ACCEL;
+          const nextFwd = THREE.MathUtils.lerp(Math.max(0, curFwd), targetSpeed, 1 - Math.exp(-accelRate * dt));
+          const nextLat = curLat * Math.exp(-LATERAL_DAMP * dt);
+          this.vel.x = fwdX * nextFwd + rgtX * nextLat;
+          this.vel.z = fwdZ * nextFwd + rgtZ * nextLat;
+        } else {
+          const f = 1 - Math.exp(-AIR_ACCEL * dt);
+          this.vel.x = THREE.MathUtils.lerp(this.vel.x, moveX * targetSpeed, f);
+          this.vel.z = THREE.MathUtils.lerp(this.vel.z, moveZ * targetSpeed, f);
+        }
+      }
+    } else if (this.grounded) {
+      const f = Math.exp(-GROUND_DECEL * dt);
+      this.vel.x *= f;
+      this.vel.z *= f;
+      const curSp = Math.hypot(this.vel.x, this.vel.z);
+      if (curSp > 0.001) {
+        const nextSp = Math.max(0, curSp - 4.6 * dt);
+        const sScale = nextSp / curSp;
+        this.vel.x *= sScale;
+        this.vel.z *= sScale;
+      }
+    } else {
+      const damp = Math.exp(-1.2 * dt);
+      this.vel.x *= damp;
+      this.vel.z *= damp;
+    }
+
+    const stationaryOnGround =
+      !hasMoveInput &&
+      this.grounded &&
+      this.hitReactTimer <= 0 &&
+      this.knockbackTimer <= 0 &&
+      Math.hypot(this.vel.x, this.vel.z) < 0.08;
+    if (stationaryOnGround) {
+      this.vel.x = 0;
+      this.vel.z = 0;
+    }
+
+    // Ballistic jump initiation
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       this.vel.y = JUMP_SPEED;
       this.grounded = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
+      this.jumpLockTimer = 0.11;
+      this.jumpAnimTimer = 0.24;
+      this.character.triggerJump();
       this.audio.playJump();
     }
 
-    // Gravity
-    this.vel.y += GRAVITY * dt;
-    if (this.vel.y < -36) this.vel.y = -36;
+    const grav = this.vel.y >= 0 ? GRAVITY_UP : GRAVITY_DOWN;
+    this.vel.y = Math.max(-36, this.vel.y + grav * dt);
 
-    // Disable ground snapping while moving upward so jumps never stick to the floor
-    if (this.vel.y > 0.1) {
+    const preventGroundSnap = this.jumpLockTimer > 0 || this.vel.y > 0.15 || !this.grounded;
+    if (preventGroundSnap) {
       this.controller.disableSnapToGround();
     } else {
       this.controller.enableSnapToGround(0.24);
     }
 
-    const desiredDelta = {
-      x: this.vel.x * dt,
-      y: this.vel.y * dt,
-      z: this.vel.z * dt,
-    };
+    // When stationary on ground, tiny downward test keeps slope zero-slide; when grounded & moving, allow smooth climb
+    const stepProbeY =
+      this.grounded && this.jumpLockTimer <= 0 && this.vel.y <= 0
+        ? stationaryOnGround
+          ? -0.02 * dt
+          : -1.2 * dt
+        : this.vel.y * dt;
+
+    const desiredDelta = stationaryOnGround
+      ? { x: 0, y: stepProbeY, z: 0 }
+      : {
+          x: this.vel.x * dt,
+          y: stepProbeY,
+          z: this.vel.z * dt,
+        };
 
     const wasGrounded = this.grounded;
     const preImpactVelY = this.vel.y;
 
-    this.controller.computeColliderMovement(this.collider, desiredDelta);
+    this.controller.computeColliderMovement(
+      this.collider,
+      desiredDelta,
+      undefined,
+      undefined,
+      this.npcFilterFn,
+    );
     const corrected = this.controller.computedMovement();
-    this.grounded = this.controller.computedGrounded();
+    const rawGrounded = this.controller.computedGrounded();
+    const canGround = this.jumpLockTimer <= 0 && this.vel.y <= 0.6;
+    this.grounded = canGround && rawGrounded;
 
     this.pos.x += corrected.x;
     this.pos.y += corrected.y;
     this.pos.z += corrected.z;
 
-    // Only clamp horizontal velocity when colliding with vertical walls, not sidewalk curb auto-steps
-    if (dt > 0.0001) {
+    // Smooth visual step offset across stair treads / curbs without delaying physical capsule grounding
+    if (wasGrounded && this.grounded && !stationaryOnGround) {
+      const stepDeltaY = corrected.y;
+      if (Math.abs(stepDeltaY) > 0.015 && Math.abs(stepDeltaY) <= 0.34) {
+        this.visualStepOffsetY = THREE.MathUtils.clamp(this.visualStepOffsetY - stepDeltaY, -0.28, 0.28);
+      }
+    }
+
+    // Normal projection on wall collisions (preserves smooth tangential wall sliding!)
+    if (!stationaryOnGround && dt > 0.0005) {
       const nCols = this.controller.numComputedCollisions();
-      let hitWall = false;
       for (let i = 0; i < nCols; i++) {
         const col = this.controller.computedCollision(i);
-        if (col && Math.abs(col.normal1.y) < 0.45) {
-          hitWall = true;
-          break;
+        if (!col) continue;
+        if (Math.abs(col.normal1.y) < 0.45) {
+          const nx = col.normal1.x;
+          const nz = col.normal1.z;
+          const nLen = Math.hypot(nx, nz) || 1;
+          const ux = nx / nLen;
+          const uz = nz / nLen;
+          const vn = this.vel.x * ux + this.vel.z * uz;
+          if (vn < 0) {
+            this.vel.x -= vn * ux;
+            this.vel.z -= vn * uz;
+          }
         }
-      }
-      if (hitWall) {
-        this.vel.x = corrected.x / dt;
-        this.vel.z = corrected.z / dt;
       }
     }
 
@@ -393,34 +757,32 @@ export class PlayerController {
       if (!wasGrounded && preImpactVelY < -3.0) {
         const impact = Math.abs(preImpactVelY);
         this.audio.playLand(impact);
-        this.character.triggerLandSquash(impact / 28);
+        this.landTimer = Math.min(0.24, impact / 34);
+        this.character.triggerLandSquash(impact / 24);
       }
-      if (this.vel.y < 0) this.vel.y = -0.5;
-    } else if (this.vel.y > 0 && corrected.y < desiredDelta.y * 0.35) {
-      // Head bump against ceiling/overhang
+      this.vel.y = 0;
+    } else if (this.vel.y > 0 && desiredDelta.y > 0 && corrected.y < desiredDelta.y * 0.35) {
+      // Headbonk ceiling resolution
       this.vel.y = 0;
     }
 
-    // Safety floor clamp in case of extreme edge cases
     if (this.pos.y < -5) {
       this.respawn();
+      return;
     }
 
+    this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
     this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
+    this.lastTurnRate = dt > 0.0001 ? wrapAngleDiff(prevYaw, this.facingYaw) / dt : 0;
 
-    // Smooth character rotation toward input direction
-    if (hasMoveInput) {
-      const targetYaw = Math.atan2(-moveX, -moveZ);
-      this.facingYaw = lerpAngle(this.facingYaw, targetYaw, dt * 13);
-    }
-
-    // Ground surface detection via short downward raycast
     if (this.grounded) {
       const footHit = this.physics.castRay(
-        { x: this.pos.x, y: this.pos.y - CAPSULE_BOTTOM_OFFSET + 0.2, z: this.pos.z },
+        { x: this.pos.x, y: this.pos.y - CAPSULE_BOTTOM_OFFSET + 0.25, z: this.pos.z },
         { x: 0, y: -1, z: 0 },
-        0.55,
+        0.65,
         this.collider,
+        undefined,
+        true,
       );
       if (footHit) {
         this.currentSurface = footHit.surface;
@@ -428,41 +790,98 @@ export class PlayerController {
     }
 
     const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
-    const movementState: MovementState = !this.grounded
-      ? 'AIR'
-      : horizSpeed > WALK_SPEED + 1.1
-        ? 'SPRINT'
-        : horizSpeed > 0.4
-          ? 'WALK'
-          : 'IDLE';
+    let movementState: MovementState = 'IDLE';
 
-    const stepped = this.character.update(dt, horizSpeed, this.vel.y, movementState);
-    if (stepped && this.grounded) {
-      this.audio.playFootstep(this.currentSurface, movementState === 'SPRINT');
+    if (!this.grounded) {
+      movementState = this.vel.y > 1.0 || this.jumpAnimTimer > 0 ? 'JUMP' : 'FALL';
+    } else if (this.hitReactTimer > 0 && this.knockbackTimer > 0.08) {
+      movementState = 'HIT';
+    } else if (this.landTimer > 0 && horizSpeed < 1.1) {
+      movementState = 'LAND';
+    } else if (this.aiming && horizSpeed > 0.28) {
+      const fx = -Math.sin(this.facingYaw);
+      const fz = -Math.cos(this.facingYaw);
+      const rx = Math.cos(this.facingYaw);
+      const rz = -Math.sin(this.facingYaw);
+      const dotFwd = (this.vel.x * fx + this.vel.z * fz) / horizSpeed;
+      const dotRight = (this.vel.x * rx + this.vel.z * rz) / horizSpeed;
+      if (dotFwd < -0.52) movementState = 'WALK_BACK';
+      else if (dotRight < -0.45 && Math.abs(dotFwd) < 0.72) movementState = 'STRAFE_L';
+      else if (dotRight > 0.45 && Math.abs(dotFwd) < 0.72) movementState = 'STRAFE_R';
+      else movementState = 'WALK';
+    } else if (isSprinting && horizSpeed > RUN_SPEED + 0.85) {
+      movementState = 'SPRINT';
+    } else if (horizSpeed > 3.6) {
+      movementState = 'RUN';
+    } else if (horizSpeed > 0.22) {
+      movementState = 'WALK';
+    } else if (this.startMoveTimer > 0 && hasMoveInput) {
+      movementState = 'START';
+    } else if (this.stopMoveTimer > 0 && !hasMoveInput && horizSpeed > 0.14) {
+      movementState = 'STOP';
+    } else if (Math.abs(this.lastTurnRate) > 1.2) {
+      movementState = this.lastTurnRate > 0 ? 'TURN_L' : 'TURN_R';
+    } else {
+      movementState = 'IDLE';
     }
 
-    this.syncVisualPosition();
+    this.lastMovementState = movementState;
+    void this.isSprintingActive;
+    void this.hasMoveInputLast;
   }
 
-  private syncVisualPosition(): void {
-    this.character.root.position.set(
-      this.pos.x,
-      this.pos.y - CAPSULE_BOTTOM_OFFSET - CONTROLLER_SKIN_OFFSET,
-      this.pos.z,
+  /**
+   * Render-rate visual interpolation and animation mixer update.
+   */
+  public renderUpdate(renderDt: number, interpAlpha = 1.0): void {
+    this.lastAlpha = interpAlpha;
+    if (this.inVehicle) return;
+
+    if (this.deathTimer > 0) {
+      this.character.update(renderDt, 0, this.vel.y, 'DEAD', 0);
+      this.syncVisualPosition(interpAlpha);
+      return;
+    }
+
+    if (this.isSitting() || (this.character.getActivityAnimation() !== 'none' && this.lastMovementState === 'IDLE')) {
+      this.character.update(renderDt, 0, 0, 'IDLE', 0);
+      if (!this.isSitting()) {
+        this.syncVisualPosition(interpAlpha);
+      }
+      return;
+    }
+
+    const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
+    const targetSkin = this.grounded ? 1 : 0;
+    this.skinOffsetBlend = THREE.MathUtils.lerp(this.skinOffsetBlend, targetSkin, Math.min(1, renderDt * 18));
+
+    const stepped = this.character.update(
+      renderDt,
+      horizSpeed,
+      this.vel.y,
+      this.lastMovementState,
+      this.lastTurnRate,
     );
-    this.character.root.rotation.y = this.facingYaw;
+    if (stepped && this.grounded && this.lastFootstepTriggerDt > 0) {
+      this.audio.playFootstep(this.currentSurface, this.lastMovementState === 'SPRINT');
+    }
+
+    this.syncVisualPosition(interpAlpha);
+  }
+
+  private syncVisualPosition(alpha = 1.0): void {
+    this.interpPos.lerpVectors(this.prevPos, this.pos, alpha);
+    this.interpYaw = lerpAngle(this.prevFacingYaw, this.facingYaw, alpha);
+    this.character.root.position.set(
+      this.interpPos.x,
+      this.interpPos.y - CAPSULE_BOTTOM_OFFSET - CONTROLLER_SKIN_OFFSET * this.skinOffsetBlend + this.visualStepOffsetY,
+      this.interpPos.z,
+    );
+    this.character.root.rotation.y = this.interpYaw;
   }
 
   public getTelemetry(): PlayerTelemetry {
     const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
-    const movementState: MovementState = !this.grounded
-      ? 'AIR'
-      : horizSpeed > WALK_SPEED + 1.1
-        ? 'SPRINT'
-        : horizSpeed > 0.4
-          ? 'WALK'
-          : 'IDLE';
-
     return {
       x: this.pos.x,
       y: this.pos.y - CAPSULE_BOTTOM_OFFSET,
@@ -470,7 +889,7 @@ export class PlayerController {
       yaw: this.facingYaw,
       speed: horizSpeed,
       grounded: this.grounded,
-      movementState,
+      movementState: this.lastMovementState,
       surface: this.currentSurface,
       district: getDistrictAt(this.pos.x, this.pos.z),
       health: this.health,
