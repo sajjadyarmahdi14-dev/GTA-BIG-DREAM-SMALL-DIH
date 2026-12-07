@@ -11,7 +11,7 @@
 
       <div id="loading-screen" class="overlay-screen">
         <div class="loading-card">
-          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 12</div>
+          <div class="brand-kicker">JELLY CITY ENGINE • PHASE 13</div>
           <h1 class="brand-title">GTA: BIG DREAM<br />SMALL DIH</h1>
           <div class="loading-bar-track">
             <div id="loading-bar-fill" class="loading-bar-fill"></div>
@@ -57,15 +57,15 @@
           <div class="hud-meta">
             <span id="hud-district">SUNVIEW PARK</span>
             <span id="hud-time">15:30 • DAY</span>
-            <span id="hud-speed">0.0 m/s • IDLE</span>
+            <span id="hud-speed" class="hidden">0.0 m/s • IDLE</span>
           </div>
-          <div class="hud-coords" id="hud-coords">X 0.0 • Y 0.0 • Z 0.0 • 60 FPS</div>
+          <div class="hud-coords hidden" id="hud-coords">X 0.0 • Y 0.0 • Z 0.0 • 60 FPS</div>
           <div class="hud-quick-actions">
-            <button id="btn-hud-weapons" class="hud-quick-btn" type="button">WPN (Tab)</button>
-            <button id="btn-hud-map" class="hud-quick-btn" type="button">MAP (M)</button>
-            <button id="btn-hud-pack" class="hud-quick-btn" type="button">PACK (I)</button>
-            <button id="btn-hud-fs" class="hud-quick-btn" type="button">FULLSCREEN</button>
-            <button id="btn-hud-mute" class="hud-quick-btn" type="button">AUDIO ON</button>
+            <button id="btn-hud-weapons" class="hud-quick-btn" type="button">WPN</button>
+            <button id="btn-hud-map" class="hud-quick-btn" type="button">MAP</button>
+            <button id="btn-hud-pack" class="hud-quick-btn" type="button">BAG</button>
+            <button id="btn-hud-fs" class="hud-quick-btn" type="button">FS</button>
+            <button id="btn-hud-mute" class="hud-quick-btn" type="button">SFX</button>
           </div>
           <div id="hud-weapon-box" class="hud-weapon-box">
             <div class="hud-weapon-row">
@@ -93,7 +93,7 @@
             <canvas id="minimap-canvas" width="184" height="184"></canvas>
             <div class="minimap-north">N</div>
           </div>
-          <div class="minimap-caption" id="hud-surface">SURFACE: PAVEMENT</div>
+          <div class="minimap-caption hidden" id="hud-surface">SURFACE: PAVEMENT</div>
         </div>
 
         <div id="driving-hud" class="driving-hud hidden">
@@ -171,23 +171,19 @@
         </div>
 
         <div class="hud-bottom-center" id="controls-banner">
-          <span>Click viewport to lock mouse (or drag to look)</span>
-          <span class="sep">•</span>
           <span><b>WASD</b> Move</span>
           <span class="sep">•</span>
-          <span><b>Shift</b> Sprint</span>
+          <span><b>LMB</b> Hit/Fire</span>
           <span class="sep">•</span>
-          <span><b>RMB</b> Aim</span>
+          <span><b>Q</b> Kick</span>
           <span class="sep">•</span>
-          <span><b>LMB</b> Fire/Hit</span>
+          <span><b>C</b> Dodge</span>
           <span class="sep">•</span>
-          <span><b>Tab</b> Wpn</span>
+          <span><b>RMB</b> Block/Aim</span>
           <span class="sep">•</span>
-          <span><b>M</b> Map</span>
+          <span><b>1-5</b> Gear</span>
           <span class="sep">•</span>
-          <span><b>H</b> Fullscr</span>
-          <span class="sep">•</span>
-          <span><b>Esc</b> Pause</span>
+          <span><b>E/F</b> Use</span>
         </div>
       </div>
 
@@ -196,7 +192,7 @@
         <div id="touch-look-zone" class="touch-look-zone"></div>
 
         <div class="touch-top-bar">
-          <button id="btn-touch-pause" class="touch-btn touch-pause-btn" type="button">❚❚ PAUSE</button>
+          <button id="btn-touch-pause" class="touch-btn touch-pause-btn" type="button">❚❚</button>
           <button id="btn-touch-wpn" class="touch-btn touch-top-pill" type="button">WPN</button>
           <button id="btn-touch-map" class="touch-btn touch-top-pill" type="button">MAP</button>
           <button id="btn-touch-fs" class="touch-btn touch-top-pill" type="button">FS</button>
@@ -207,18 +203,24 @@
             <div id="touch-joystick-base" class="joystick-base">
               <div id="touch-joystick-knob" class="joystick-knob"></div>
             </div>
+            <button id="btn-touch-sprint" class="touch-btn touch-sprint-pill" type="button">RUN</button>
           </div>
           <div class="touch-right-cluster">
-            <button id="btn-touch-talk" class="touch-btn touch-talk-btn hidden" type="button">TALK</button>
-            <button id="btn-touch-enter" class="touch-btn touch-enter-btn hidden" type="button">ENTER CAR</button>
-            <div class="touch-combat-aux-row">
-              <button id="btn-touch-aim" class="touch-btn touch-pill-btn" type="button">AIM</button>
-              <button id="btn-touch-reload" class="touch-btn touch-pill-btn" type="button">RLD</button>
+            <div class="touch-context-row">
+              <button id="btn-touch-talk" class="touch-btn touch-talk-btn hidden" type="button">TALK</button>
+              <button id="btn-touch-enter" class="touch-btn touch-enter-btn hidden" type="button">CAR</button>
+              <button id="btn-touch-reload" class="touch-btn touch-pill-btn hidden" type="button">RLD</button>
             </div>
-            <div class="touch-action-row">
-              <button id="btn-touch-hit" class="touch-btn touch-round-sm touch-hit-btn" type="button">HIT</button>
-              <button id="btn-touch-sprint" class="touch-btn touch-round-sm" type="button">RUN</button>
-              <button id="btn-touch-jump" class="touch-btn touch-round-lg" type="button">JUMP</button>
+            <div class="touch-combat-arc">
+              <div class="touch-combat-sub">
+                <button id="btn-touch-dodge" class="touch-btn touch-round-xs" type="button">DODGE</button>
+                <button id="btn-touch-kick" class="touch-btn touch-round-xs" type="button">KICK</button>
+                <button id="btn-touch-aim" class="touch-btn touch-round-xs" type="button">BLK</button>
+              </div>
+              <div class="touch-action-row">
+                <button id="btn-touch-hit" class="touch-btn touch-hit-main" type="button">HIT</button>
+                <button id="btn-touch-jump" class="touch-btn touch-jump-sub" type="button">JUMP</button>
+              </div>
             </div>
           </div>
         </div>
@@ -360,7 +362,7 @@
                 <button id="btn-pause-tab-story" class="pause-tab-btn" data-pause-tab="story" type="button">Story &amp; Ledger</button>
               </div>
             </div>
-            <h2 id="pause-title">JELLY CITY • PHASE 12</h2>
+            <h2 id="pause-title">JELLY CITY • PHASE 13</h2>
             <p class="pause-subtitle">Core Physics Rework • Skeletal Locomotion, Weapons &amp; Living World</p>
           </div>
 
@@ -397,6 +399,15 @@
                     <option value="high">High (2048px Shadows)</option>
                     <option value="medium" selected>Medium (Balanced Shadows)</option>
                     <option value="low">Low (Mobile / Performance)</option>
+                  </select>
+                </div>
+
+                <div class="setting-item setting-inline">
+                  <label for="setting-effects-intensity">Effects Intensity</label>
+                  <select id="setting-effects-intensity">
+                    <option value="low">Low</option>
+                    <option value="normal" selected>Normal</option>
+                    <option value="high">High</option>
                   </select>
                 </div>
 

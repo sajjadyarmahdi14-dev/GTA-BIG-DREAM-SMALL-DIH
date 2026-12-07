@@ -174,6 +174,17 @@ export const SHOP_ITEMS: Record<MenuItemId, ShopItemDef> = {
     grantAmmoWeaponId: 'smg',
     grantAmmoAmount: 56,
   },
+  frag_grenade: {
+    id: 'frag_grenade',
+    name: 'M67 Frag Grenades (×2)',
+    price: 95,
+    description: 'Timed high-explosive fragmentation grenades (Slot 5). Clears packs and wrecks cars.',
+    effectLabel: '+2 Frag Grenades (Slot 5)',
+    healthRestore: 0,
+    staminaRestore: 0,
+    grantWeaponId: 'grenade',
+    grantAmmoAmount: 2,
+  },
 };
 
 export const INVENTORY_DISPLAY_ORDER: InventoryItemId[] = [
@@ -197,6 +208,7 @@ export const VENUE_MENUS: Partial<Record<InteriorId, { heading: string; subtitle
       'pistol_ammo_box',
       'viper_smg',
       'smg_ammo_box',
+      'frag_grenade',
     ],
   },
   harborview_bistro: {

@@ -18,6 +18,7 @@ export interface VirtualTouchState {
   boost: boolean;
   aiming: boolean;
   firing: boolean;
+  blocking: boolean;
 }
 
 export class InputManager {
@@ -28,6 +29,8 @@ export class InputManager {
   private interactQueued = false;
   private talkQueued = false;
   private attackQueued = false;
+  private kickQueued = false;
+  private dodgeQueued = false;
   private mouseFireHeld = false;
   private aimHeld = false;
   private reloadQueued = false;
@@ -61,6 +64,7 @@ export class InputManager {
     boost: false,
     aiming: false,
     firing: false,
+    blocking: false,
   };
 
   private onPauseToggle?: () => void;
@@ -179,6 +183,14 @@ export class InputManager {
 
   public queueAttack(): void {
     if (!this.paused && !this.dialogueOpen) this.attackQueued = true;
+  }
+
+  public queueKick(): void {
+    if (!this.paused && !this.dialogueOpen) this.kickQueued = true;
+  }
+
+  public queueDodge(): void {
+    if (!this.paused && !this.dialogueOpen) this.dodgeQueued = true;
   }
 
   public queueReload(): void {
@@ -313,11 +325,15 @@ export class InputManager {
       e.preventDefault();
       this.inventoryToggleQueued = true;
     }
-    if (e.code === 'KeyQ' && !e.repeat) {
+    if (e.code === kb.kick && !e.repeat) {
       e.preventDefault();
-      this.attackQueued = true;
+      this.kickQueued = true;
     }
-    if (!e.repeat && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')) {
+    if (e.code === kb.dodge && !e.repeat) {
+      e.preventDefault();
+      this.dodgeQueued = true;
+    }
+    if (!e.repeat && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4' || e.code === 'Digit5')) {
       this.weaponSlotQueued = parseInt(e.code.slice(5), 10) - 1;
     }
 
@@ -402,6 +418,8 @@ export class InputManager {
     this.interactQueued = false;
     this.talkQueued = false;
     this.attackQueued = false;
+    this.kickQueued = false;
+    this.dodgeQueued = false;
     this.reloadQueued = false;
     this.weaponWheelQueued = false;
     this.weaponCycleDelta = 0;
@@ -423,6 +441,7 @@ export class InputManager {
       boost: false,
       aiming: false,
       firing: false,
+      blocking: false,
     };
   }
 
@@ -434,6 +453,11 @@ export class InputManager {
   public isFiringHeld(): boolean {
     if (this.paused || this.dialogueOpen) return false;
     return this.mouseFireHeld || this.touchState.firing;
+  }
+
+  public isBlockHeld(): boolean {
+    if (this.paused || this.dialogueOpen) return false;
+    return this.aimHeld || this.touchState.aiming || this.touchState.blocking;
   }
 
   public getAxes(): InputAxes {
@@ -499,6 +523,18 @@ export class InputManager {
   public consumeAttack(): boolean {
     const had = this.attackQueued;
     this.attackQueued = false;
+    return had;
+  }
+
+  public consumeKick(): boolean {
+    const had = this.kickQueued;
+    this.kickQueued = false;
+    return had;
+  }
+
+  public consumeDodge(): boolean {
+    const had = this.dodgeQueued;
+    this.dodgeQueued = false;
     return had;
   }
 

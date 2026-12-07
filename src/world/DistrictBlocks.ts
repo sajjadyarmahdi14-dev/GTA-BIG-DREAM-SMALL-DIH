@@ -77,6 +77,9 @@ export interface CityBlockContext {
   placeCrateCluster: (x: number, z: number, groundY: number) => void;
   placeDumpster: (x: number, z: number, groundY: number) => void;
   placeTrashBin: (x: number, z: number, groundY: number) => void;
+  placeFence: (x: number, z: number, groundY: number, w: number, h: number, d: number, color?: number) => void;
+  placeFuelBarrel: (x: number, z: number, groundY: number) => void;
+  placeRoadSign: (x: number, z: number, groundY: number, yaw: number, color: number) => void;
   materials: {
     sidewalk: THREE.MeshStandardMaterial;
     grass: THREE.MeshStandardMaterial;
@@ -647,6 +650,9 @@ function buildIndustrialBlock(ctx: CityBlockContext, bx: number, bz: number): vo
       true,
     );
     ctx.placeCrateCluster(bx - 14, bz - 15, SIDEWALK_TOP_Y);
+    ctx.placeFuelBarrel(bx - 11, bz - 15, SIDEWALK_TOP_Y);
+    ctx.placeFuelBarrel(bx + 15, bz + 12, SIDEWALK_TOP_Y);
+    ctx.placeFence(bx + 9, bz + 20, SIDEWALK_TOP_Y, 10, 1.05, 0.28, 0xb87638);
     ctx.miniMapLandmarks.push({ name: 'CONSTRUCTION SITE', x: bx, z: bz, kind: 'industrial' });
     addBlockAnchors(ctx, 'industrial', [
       { x: bx - 18, z: bz + 16, behavior: 'worker_idle' },
@@ -749,6 +755,7 @@ function buildIndustrialBlock(ctx: CityBlockContext, bx: number, bz: number): vo
   }
 
   ctx.placeCrateCluster(bx - 10, bz + 14, SIDEWALK_TOP_Y);
+  ctx.placeFuelBarrel(bx - 7.5, bz + 14.5, SIDEWALK_TOP_Y);
   ctx.placeDumpster(bx + 14, bz + 16, SIDEWALK_TOP_Y);
   addBlockAnchors(ctx, 'industrial', [
     { x: bx - 19, z: bz + 16, behavior: 'worker_idle' },
@@ -980,9 +987,7 @@ function buildSuburbHouse(
   }
 
   // Front entry door + crisp white-framed windows with central mullions & sills on both front & rear
-  const doorMat = ctx.getTintMat(0x523424, 0.75);
-  ctx.addVisualBox(x - 0.8, groundY + 0.26, z + d / 2 + 0.04, 1.48, 2.34, 0.1, trimMat, false, false);
-  ctx.addVisualBox(x - 0.8, groundY + 0.26, z + d / 2 + 0.07, 1.24, 2.2, 0.1, doorMat, false, false);
+  ctx.placeFence(x - 0.8, z + d / 2 + 0.09, groundY + 0.26, 1.35, 2.24, 0.14, 0x523424);
 
   // Sectional white garage door on the right bay (only when wide enough)
   if (w >= 11) {
@@ -1022,29 +1027,8 @@ function buildSuburbBlock(ctx: CityBlockContext, bx: number, bz: number): void {
   buildSuburbHouse(ctx, `house-a-${bx}-${bz}`, bx - 10, bz - 7, SIDEWALK_TOP_Y, 12, 10, 4.4, wallA, roofA);
   buildSuburbHouse(ctx, `house-b-${bx}-${bz}`, bx + 10, bz + 8, SIDEWALK_TOP_Y, 11, 10, 4.2, wallB, roofB);
 
-  const fenceMat = ctx.getTintMat(0xe8e5dc, 0.85);
-  ctx.addVisualBox(
-    bx + 10,
-    SIDEWALK_TOP_Y,
-    bz - 19,
-    18,
-    0.9,
-    0.28,
-    fenceMat,
-    false,
-    true,
-  );
-  ctx.addVisualBox(
-    bx - 10,
-    SIDEWALK_TOP_Y,
-    bz + 19,
-    18,
-    0.9,
-    0.28,
-    fenceMat,
-    false,
-    true,
-  );
+  ctx.placeFence(bx + 10, bz - 19, SIDEWALK_TOP_Y, 18, 0.95, 0.28, 0xe8e5dc);
+  ctx.placeFence(bx - 10, bz + 19, SIDEWALK_TOP_Y, 18, 0.95, 0.28, 0xe8e5dc);
 
   // Driveway pad visual
   ctx.addVisualBox(

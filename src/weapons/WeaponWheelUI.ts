@@ -83,7 +83,9 @@ export class WeaponWheelUI {
         ? 'NOT OWNED'
         : spec.category === 'melee'
           ? 'MELEE • ∞'
-          : `${snap.magByWeapon[id] ?? 0} / ${snap.reserveByWeapon[id] ?? 0}`;
+          : spec.category === 'explosive'
+            ? `${(snap.magByWeapon[id] ?? 0) + (snap.reserveByWeapon[id] ?? 0)} IN PACK`
+            : `${snap.magByWeapon[id] ?? 0} / ${snap.reserveByWeapon[id] ?? 0}`;
 
       card.innerHTML = `
         <div class="weapon-slot-top">
@@ -123,7 +125,7 @@ export class WeaponWheelUI {
       const spec = WEAPON_SPECS[snap.equippedId];
       this.weaponNameEl.textContent = spec.shortName;
       if (spec.category === 'melee') {
-        this.weaponAmmoEl.textContent = 'MELEE';
+        this.weaponAmmoEl.textContent = spec.category === 'melee' ? 'MELEE' : `${snap.mag} / ${snap.reserve}`;
       } else if (snap.reloading) {
         this.weaponAmmoEl.textContent = 'RELOADING...';
       } else {

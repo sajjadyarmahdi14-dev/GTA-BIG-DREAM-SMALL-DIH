@@ -6,7 +6,7 @@ import type { Vehicle } from '../vehicles/Vehicle.ts';
 import type { VehicleManager } from '../vehicles/VehicleManager.ts';
 import { ROAD_CENTERS, ROAD_TOP_Y } from '../world/WorldMapData.ts';
 
-export type CrimeType = 'assault' | 'theft' | 'hit_and_run' | 'cop_assault' | 'police_theft';
+export type CrimeType = 'assault' | 'theft' | 'hit_and_run' | 'cop_assault' | 'police_theft' | 'explosion';
 
 interface PoliceCruiserUnit {
   vehicle: Vehicle;
@@ -65,11 +65,13 @@ export class CrimeWantedSystem {
         ? 45
         : crime === 'cop_assault'
           ? 38
-          : crime === 'hit_and_run'
-            ? 30
-            : crime === 'theft'
-              ? 24
-              : 20;
+          : crime === 'explosion'
+            ? 34
+            : crime === 'hit_and_run'
+              ? 30
+              : crime === 'theft'
+                ? 24
+                : 20;
 
     this.heatScore = Math.min(180, this.heatScore + add);
     this.wantedLevel = Math.max(prev, this.computeLevelFromHeat(), 1);
@@ -146,9 +148,9 @@ export class CrimeWantedSystem {
     let justCleared = false;
     this.spawnCooldown = Math.max(0, this.spawnCooldown - dt);
 
-    // Prune any stolen police vehicles from AI tracking
+    // Prune any stolen or wrecked police vehicles from AI tracking
     for (let i = this.policeUnits.length - 1; i >= 0; i--) {
-      if (this.policeUnits[i].vehicle.occupied) {
+      if (this.policeUnits[i].vehicle.occupied || this.policeUnits[i].vehicle.wrecked) {
         this.policeUnits.splice(i, 1);
       }
     }
@@ -248,7 +250,14 @@ export class CrimeWantedSystem {
       const exclude = new Set<number>([v.collider.handle]);
       if (playerInVehicle) exclude.add(playerColliderHandle);
 
-      stepVehiclePhysics(v, { throttle, steer, handbrake, boost: false }, dt, physics, exclude);
+      stepVehiclePhysics(
+        v,
+        { throttle, steer, handbrake, boost: false },
+        dt,
+        physics,
+        exclude,
+        vehicleManager.getPhysicsContext(v),
+      );
 
       // Unstick if pinned against wall while trying to pursue
       if (dist > 10 && unit.reverseTimer <= 0) {

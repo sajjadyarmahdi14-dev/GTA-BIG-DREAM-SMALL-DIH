@@ -1,5 +1,7 @@
 export type QualityTier = 'high' | 'medium' | 'low';
 
+export type EffectsIntensity = 'low' | 'normal' | 'high';
+
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export type TimeOfDayMode = 'auto' | 'day' | 'evening' | 'night';
@@ -23,6 +25,8 @@ export type MovementState =
   | 'JUMP'
   | 'FALL'
   | 'LAND'
+  | 'BLOCK'
+  | 'DODGE'
   | 'HIT'
   | 'DEAD';
 
@@ -37,6 +41,8 @@ export type BindableAction =
   | 'interact'
   | 'vehicle'
   | 'reload'
+  | 'kick'
+  | 'dodge'
   | 'weaponWheel'
   | 'map'
   | 'inventory'
@@ -60,6 +66,7 @@ export interface GameSettings {
   muted: boolean;
   invertY: boolean;
   quality: QualityTier;
+  effectsIntensity: EffectsIntensity;
   touchControls: TouchControlsMode;
   timeOfDay: TimeOfDayMode;
   showPerfHud: boolean;

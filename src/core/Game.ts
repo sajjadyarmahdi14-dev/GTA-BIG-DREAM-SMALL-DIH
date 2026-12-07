@@ -30,10 +30,14 @@ import { getBuildingDef, INTERIOR_ORIGIN, SHOP_ITEMS } from '../interiors/Interi
 import type { InteriorId, InventoryItemId, MenuItemId } from '../interiors/InteriorTypes.ts';
 import { ShopModalUI, type ApartmentActionKind } from '../ui/ShopModalUI.ts';
 import { CityBuilder } from '../world/CityBuilder.ts';
+import { DestructibleWorld } from '../world/DestructibleWorld.ts';
+import { TreePhysicsSystem } from '../world/TreePhysicsSystem.ts';
 import { createSkyDomeController, type SkyDomeController } from '../world/SkyDome.ts';
 import { TextureFactory, type WorldTextures } from '../world/TextureFactory.ts';
 import { TimeOfDaySystem } from '../world/TimeOfDaySystem.ts';
 import { getDistrictKindAt } from '../world/WorldMapData.ts';
+import { EffectsManager } from '../effects/EffectsManager.ts';
+import { WorldInteractionSystem } from '../physics/WorldInteractionSystem.ts';
 import { WeaponManager } from '../weapons/WeaponManager.ts';
 import { WEAPON_ORDER, type WeaponId } from '../weapons/WeaponTypes.ts';
 import { WeaponWheelUI } from '../weapons/WeaponWheelUI.ts';
@@ -86,6 +90,10 @@ export class Game {
   private weaponWheelUI!: WeaponWheelUI;
   private worldMapUI!: WorldMapModalUI;
   private activityMinigame!: ActivityMinigame;
+  private effects!: EffectsManager;
+  private worldInteraction!: WorldInteractionSystem;
+  private destructibles!: DestructibleWorld;
+  private treePhysics!: TreePhysicsSystem;
 
   private activeDialogueNpc: NPCEntity | null = null;
   private activeInteriorDialogueNpc: InteriorNpcRuntime | null = null;
@@ -158,13 +166,64 @@ export class Game {
     this.textures = TextureFactory.createAll();
     this.setupAtmosphereAndLighting();
 
-    onProgress(68, 'Constructing Jelly City Roads, Hubs & Colliders...');
-    this.city = new CityBuilder(this.scene, this.physics, this.textures);
+    onProgress(68, 'Constructing Jelly City Roads, Colliders & Destructibles...');
+    this.effects = new EffectsManager(this.scene, initialSettings.effectsIntensity);
+    this.worldInteraction = new WorldInteractionSystem(this.physics, this.effects, this.audio);
+    this.destructibles = new DestructibleWorld(
+      this.scene,
+      this.physics,
+      this.textures,
+      this.effects,
+      this.audio,
+      this.worldInteraction,
+    );
+    const treeBarkMat = new THREE.MeshStandardMaterial({ map: this.textures.bark, roughness: 0.92 });
+    const treeLeafMatA = new THREE.MeshStandardMaterial({ color: 0x3b6b33, roughness: 0.88 });
+    const treeLeafMatB = new THREE.MeshStandardMaterial({ color: 0x4b7d39, roughness: 0.86 });
+    this.treePhysics = new TreePhysicsSystem(
+      this.scene,
+      this.physics,
+      treeBarkMat,
+      treeLeafMatA,
+      treeLeafMatB,
+      this.effects,
+      this.audio,
+      this.worldInteraction,
+    );
+    this.city = new CityBuilder(
+      this.scene,
+      this.physics,
+      this.textures,
+      this.destructibles,
+      this.treePhysics,
+    );
     const blueprint = this.city.build();
     this.timeOfDay.setNightTargets(this.city.getNightEmissiveTargets());
 
     onProgress(82, 'Spawning Vehicles, Traffic & Living NPCs...');
     this.vehicleManager = new VehicleManager(this.scene, this.physics);
+    this.vehicleManager.setWorldHooks({
+      interaction: this.worldInteraction,
+      effects: this.effects,
+      audio: this.audio,
+      onVehicleWrecked: (wreckedV) => {
+        if (this.vehicleManager.activeVehicle === wreckedV) {
+          const dims = this.player.getDimensions();
+          const exitPose = this.vehicleManager.findSafeExitPose(
+            wreckedV,
+            dims.halfHeight,
+            dims.radius,
+            this.player.collider.handle,
+          );
+          this.vehicleManager.exitActiveVehicle();
+          this.player.exitVehicleAt(exitPose.x, exitPose.y, exitPose.z, exitPose.yaw);
+          this.companionManager.onPlayerExitVehicle(wreckedV, this.physics);
+          this.mobileControls.setDrivingMode(false);
+          this.hud.setInteractionPrompt(null);
+          this.vehicleAudio.playExit();
+        }
+      },
+    });
     this.timeOfDay.registerVehicleHeadlightMaterial(this.vehicleManager.getHeadlightMaterial());
     this.vehicleManager.spawnInitialParkedVehicles();
     this.trafficManager = new TrafficManager(this.vehicleManager, this.physics);
@@ -180,7 +239,49 @@ export class Game {
         amir.memory.suspicionStage = 4;
       }
     }
-    this.npcManager.onVehicleStruckNpc = (npc, _vehicle, byPlayer) => {
+    this.destructibles.onPropHitNpc = (px, py, pz, vx, vz, dmg) => {
+      for (const npc of this.npcManager.getAllNPCs()) {
+        if (!npc.isAlive() || npc.state === 'RidingVehicle') continue;
+        if (Math.hypot(npc.x - px, npc.z - pz) < 1.25 && Math.abs(npc.y - py) < 2.2) {
+          npc.takeDamage(dmg, px - vx * 0.2, pz - vz * 0.2, false, 'prop', {
+            hitZone: 'torso',
+            knockdown: dmg >= 14,
+            impulseUp: 1.8,
+            impulseHoriz: Math.max(3.5, Math.hypot(vx, vz) * 0.6),
+          });
+        }
+      }
+    };
+    this.treePhysics.onTreeFallHitNpc = (tx, _ty, tz, dirX, dirZ) => {
+      for (const npc of this.npcManager.getAllNPCs()) {
+        if (!npc.isAlive() || npc.state === 'RidingVehicle') continue;
+        if (Math.hypot(npc.x - tx, npc.z - tz) < 2.4) {
+          npc.takeDamage(32, tx - dirX * 2, tz - dirZ * 2, false, 'tree', {
+            hitZone: 'torso',
+            knockdown: true,
+            impulseUp: 2.2,
+            impulseHoriz: 5.5,
+          });
+        }
+      }
+    };
+    this.npcManager.onVehicleStruckNpc = (npc, vehicle, byPlayer) => {
+      const sp = Math.hypot(vehicle.velX ?? 0, vehicle.velZ ?? 0) || Math.abs(vehicle.speed);
+      if (sp > 3.2) {
+        this.effects.spawnMaterialImpact(
+          'flesh',
+          npc.x,
+          npc.feetY + 1.0,
+          npc.z,
+          npc.vx,
+          1.2,
+          npc.vz,
+          Math.min(1.6, sp / 9),
+          npc.feetY,
+        );
+        this.effects.spawnBloodDecal(npc.x, npc.feetY, npc.z, sp > 11 ? 1.05 : 0.65);
+        this.audio.playPunchHit();
+      }
       if (!byPlayer) return;
       this.npcManager.notifyViolenceAt(npc.x, npc.z, true, 22);
       const stars = this.crimeSystem.reportCrime(
@@ -236,6 +337,61 @@ export class Game {
         onHitMarker: (crit) => this.weaponWheelUI?.triggerHitMarker(crit),
       },
     );
+    this.weaponManager.setCombatSystems({
+      physics: this.physics,
+      npcManager: this.npcManager,
+      companionManager: this.companionManager,
+      crimeSystem: this.crimeSystem,
+      vehicleManager: this.vehicleManager,
+      interaction: this.worldInteraction,
+      effects: this.effects,
+    });
+    this.worldInteraction.setExplosionHooks({
+      getPlayerPosition: () => {
+        const pt = this.player.getTelemetry();
+        return {
+          x: pt.x,
+          y: pt.y,
+          z: pt.z,
+          colliderHandle: this.player.collider.handle,
+          inVehicle: this.player.isInVehicle(),
+        };
+      },
+      damagePlayer: (damage, vx, vy, vz, srcX, srcZ) => {
+        if (damage > 0) {
+          this.player.takeDamage(damage, srcX, srcZ);
+        }
+        this.player.applyExternalImpulse(vx, vy, vz, 0.45);
+      },
+      affectNpcsInBlast: (x, y, z, radius, maxDamage, _maxImpulse, attackerIsPlayer, checkLos) => {
+        this.npcManager.affectNpcsInBlast(x, y, z, radius, maxDamage, checkLos, (npc, _dmg, killed) => {
+          this.effects.spawnBloodDecal(npc.x, npc.feetY, npc.z, killed ? 1.1 : 0.65);
+          if (attackerIsPlayer && killed) {
+            this.player.addMoney(25 + Math.floor(Math.random() * 45));
+          }
+        });
+      },
+      affectVehiclesInBlast: (x, y, z, radius, maxDamage, maxImpulse, sourceVehicleId) => {
+        this.vehicleManager.affectVehiclesInBlast(
+          x,
+          y,
+          z,
+          radius,
+          maxDamage,
+          maxImpulse,
+          sourceVehicleId,
+        );
+      },
+      notifyViolence: (x, z, byPlayer, radius) => {
+        this.npcManager.notifyViolenceAt(x, z, byPlayer, radius);
+        if (byPlayer) {
+          const stars = this.crimeSystem.reportCrime('explosion', this.audio);
+          if (stars > 0) {
+            this.companionManager.notifyPlayerAction('wanted', stars);
+          }
+        }
+      },
+    });
     this.weaponWheelUI = new WeaponWheelUI(
       (weaponId) => {
         this.weaponManager.selectWeapon(weaponId, this.player.character.weaponMount);
@@ -761,6 +917,7 @@ export class Game {
       this.timeOfDay.setMode(settings.timeOfDay);
     }
     this.mobileControls?.setTouchMode(settings.touchControls);
+    this.effects?.setIntensity(settings.effectsIntensity);
     this.perfOverlay.setVisible(settings.showPerfHud);
     if (this.paused) {
       this.mobileControls?.setPaused(true);
@@ -1096,6 +1253,8 @@ export class Game {
     this.shopModalUI.close();
     this.companionManager.suspendForInterior();
     this.city.getRootGroup().visible = false;
+    this.destructibles.setExteriorHidden(true);
+    this.treePhysics.setExteriorHidden(true);
     this.vehicleManager.setExteriorHidden(true);
     this.npcManager.setExteriorHidden(true);
     this.skyDome.mesh.visible = false;
@@ -1145,6 +1304,8 @@ export class Game {
 
     const ret = this.interiorManager.exit();
     this.city.getRootGroup().visible = true;
+    this.destructibles.setExteriorHidden(false);
+    this.treePhysics.setExteriorHidden(false);
     this.vehicleManager.setExteriorHidden(false);
     this.npcManager.setExteriorHidden(false);
     this.skyDome.mesh.visible = true;
@@ -1891,6 +2052,27 @@ export class Game {
       }
 
       const dialogueActiveBeforeCombat = this.isModalOrDialogueOpen();
+      if (!dialogueActiveBeforeCombat) {
+        if (this.input.consumeDodge()) {
+          this.player.tryStartDodge(this.input.getAxes(), this.cameraController.getYaw());
+        } else if (this.input.consumeKick()) {
+          const pKick = this.player.getTelemetry();
+          const actKick = insideInterior
+            ? this.interiorManager.findNearbyAction(pKick.x, pKick.y, pKick.z, false)
+            : null;
+          this.weaponManager.tryKick({
+            player: this.player,
+            camera: this.cameraController.camera,
+            insideInterior,
+            interiorBagAction:
+              actKick?.interactable?.kind === 'workout_bag'
+                ? () => this.handleWorkoutActivity('bag')
+                : undefined,
+            fitnessLevel: this.saveSystem.get().activityProgress.fitnessLevel,
+          });
+        }
+      }
+
       const singleAttack = this.input.consumeAttack();
       const autoFire =
         this.weaponManager.getEquippedGunKind() === 'smg' && this.input.isFiringHeld();
@@ -1921,7 +2103,12 @@ export class Game {
         }
       }
 
-      this.weaponManager.update(dt, this.player, insideInterior);
+      this.weaponManager.update(
+        dt,
+        this.player,
+        insideInterior,
+        this.saveSystem.get().activityProgress.fitnessLevel,
+      );
       const pLoopPos = this.player.getPosition();
       this.activityMinigame.update(dt, pLoopPos.x, pLoopPos.z);
       if (this.activityMinigame.isActive() && this.input.consumeJump()) {
@@ -1932,8 +2119,21 @@ export class Game {
       const lookDelta = this.input.consumeLookDelta();
       const zoomDelta = this.input.consumeZoomDelta();
       const dialogueActive = this.isModalOrDialogueOpen();
-      const isAiming = !dialogueActive && !activeVehicle && !insideInterior && this.input.isAiming();
-      this.player.setAiming(isAiming, this.weaponManager.getEquippedGunKind());
+      const equippedGunKind = this.weaponManager.getEquippedGunKind();
+      const isAiming =
+        equippedGunKind !== null &&
+        !dialogueActive &&
+        !activeVehicle &&
+        !insideInterior &&
+        this.input.isAiming();
+      const isBlocking =
+        equippedGunKind === null &&
+        !dialogueActive &&
+        !activeVehicle &&
+        !insideInterior &&
+        this.input.isBlockHeld();
+      this.player.setAiming(isAiming, equippedGunKind);
+      this.player.setBlockState(isBlocking);
       const cinematicFrame = this.computeCinematicCameraFrame();
       this.cinematicUI.setLetterboxOnly(
         !this.cinematicUI.isActive() &&
@@ -2327,6 +2527,10 @@ export class Game {
         );
       } else {
         this.vehicleManager.updateVisibility(pNow.x, pNow.z);
+        this.vehicleManager.updateDamageVisuals(dt, pNow.x, pNow.z);
+        this.destructibles.update(dt, pNow.x, pNow.z);
+        this.treePhysics.update(dt, pNow.x, pNow.z);
+        this.effects.update(dt, this.physics);
         wantedState = dialogueActive
           ? {
               wantedLevel: this.crimeSystem.wantedLevel,
@@ -2440,6 +2644,7 @@ export class Game {
       : null;
 
     const weaponSnap = this.weaponManager.getHudSnapshot(this.player.isAiming());
+    this.mobileControls.setWeaponCategory(weaponSnap.category);
     this.weaponWheelUI.update(
       dt,
       weaponSnap,
@@ -2729,6 +2934,45 @@ export class Game {
             mode: this.shopModalUI.getMode(),
           },
           weapons: this.weaponManager.getHudSnapshot(this.player.isAiming()),
+          combat: {
+            ...this.weaponManager.getCombatStats(),
+            blocking: this.player.isBlocking(),
+            dodging: this.player.isDodging(),
+          },
+          effects: this.effects.getStats(),
+          destructibles: this.destructibles.getDebugStats(),
+          trees: this.treePhysics.getDebugStats(),
+          ragdollNpcs: allNpcs
+            .filter((n) => n.ragdollActive || n.getupTimer > 0)
+            .map((n) => ({
+              id: n.spec.id,
+              name: n.spec.name,
+              x: n.x,
+              y: n.feetY,
+              z: n.z,
+              health: n.health,
+              ragdollActive: n.ragdollActive,
+              isLethalDeath: n.isLethalDeath,
+              getupTimer: n.getupTimer,
+              getupType: n.getupType,
+              hitZone: n.hitZone,
+            })),
+          vehiclesSample: this.vehicleManager
+            .getAllVehicles()
+            .slice(0, 12)
+            .map((v) => ({
+              id: v.id,
+              kind: v.kind,
+              x: v.x,
+              y: v.y,
+              z: v.z,
+              yaw: v.yaw,
+              speed: v.speed,
+              health: v.health,
+              wrecked: v.wrecked,
+              frontDamage: v.frontDamage,
+              rearDamage: v.rearDamage,
+            })),
           weaponPickups: this.weaponManager.getPickups(),
           fullscreen: this.fullscreenManager.getState(),
           worldMapOpen: this.worldMapUI.isOpen(),
@@ -2829,6 +3073,9 @@ export class Game {
     this.input.dispose();
     this.fullscreenManager?.dispose();
     this.weaponManager?.dispose();
+    this.effects?.dispose();
+    this.destructibles?.dispose();
+    this.treePhysics?.dispose();
     this.characterShowcase?.close();
     this.shopModalUI?.dispose();
     this.interiorManager?.dispose();

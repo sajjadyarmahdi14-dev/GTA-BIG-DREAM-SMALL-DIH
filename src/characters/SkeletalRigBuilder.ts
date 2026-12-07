@@ -398,6 +398,7 @@ export interface SkeletalHumanoidRig {
     opts?: { blendIn?: number; blendOut?: number; timeScale?: number; clampEnd?: boolean },
   ) => void;
   stopAction: (clip: SkeletalClipName, fadeSec?: number) => void;
+  setPostMixerHook: (hook: ((bonesByName: Record<string, THREE.Bone>) => void) | null) => void;
   updateMixer: (dt: number) => void;
   getPhaseNormalized: () => number;
   setExpression: (expr: FacialExpression) => void;
@@ -1450,6 +1451,7 @@ export class SkeletalRigBuilder {
     let activePrimary: SkeletalClipName = 'idle';
     let activeSecondary: SkeletalClipName | null = null;
     let activeUpperClip: SkeletalClipName | null = null;
+    let postMixerHook: ((bonesByName: Record<string, THREE.Bone>) => void) | null = null;
     let activeUpperWeight = 0;
     let activeUpperTargetWeight = 0;
     let upperFadeRate = 10;
@@ -1669,6 +1671,10 @@ export class SkeletalRigBuilder {
       oneShots.delete(clip);
     };
 
+    const setPostMixerHook = (hook: ((bonesByName: Record<string, THREE.Bone>) => void) | null) => {
+      postMixerHook = hook;
+    };
+
     const updateMixer = (dt: number) => {
       if (activeUpperClip === null && activeUpperWeight > 0) {
         activeUpperWeight = Math.max(0, activeUpperWeight - dt * upperFadeRate);
@@ -1701,6 +1707,7 @@ export class SkeletalRigBuilder {
       }
 
       mixer.update(dt);
+      postMixerHook?.(bonesByName);
       skeleton.update();
     };
 
@@ -1723,6 +1730,7 @@ export class SkeletalRigBuilder {
       setUpperBodyLayer,
       triggerAction,
       stopAction,
+      setPostMixerHook,
       updateMixer,
       getPhaseNormalized,
       setExpression: headResult.setExpression,

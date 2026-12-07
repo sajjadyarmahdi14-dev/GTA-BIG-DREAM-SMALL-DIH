@@ -152,8 +152,8 @@ export function createDefaultSaveData(): SaveDataV1 {
     weapons: {
       owned: ['fists'],
       equipped: 'fists',
-      mag: { fists: 0, bat: 0, pistol: 12, smg: 28 },
-      reserve: { fists: 0, bat: 0, pistol: 24, smg: 56 },
+      mag: { fists: 0, bat: 0, pistol: 12, smg: 28, grenade: 1 },
+      reserve: { fists: 0, bat: 0, pistol: 24, smg: 56, grenade: 2 },
     },
   };
 }
@@ -477,7 +477,7 @@ export class SaveSystem {
           storyFlags.m12_ending_choice === 'run_the_city' ? 'street_kings' : 'clean_slate';
       }
 
-      const validWeaponIds = new Set(['fists', 'bat', 'pistol', 'smg']);
+      const validWeaponIds = new Set(['fists', 'bat', 'pistol', 'smg', 'grenade']);
       const rawWeapons =
         parsed.weapons && typeof parsed.weapons === 'object' ? parsed.weapons : null;
       const ownedW = rawWeapons?.owned
@@ -529,8 +529,8 @@ export class SaveSystem {
         weapons: {
           owned: ownedW,
           equipped: equippedW,
-          mag: sanitizeAmmoRec(rawWeapons?.mag, { fists: 0, bat: 0, pistol: 12, smg: 28 }),
-          reserve: sanitizeAmmoRec(rawWeapons?.reserve, { fists: 0, bat: 0, pistol: 24, smg: 56 }),
+          mag: sanitizeAmmoRec(rawWeapons?.mag, { fists: 0, bat: 0, pistol: 12, smg: 28, grenade: 1 }),
+          reserve: sanitizeAmmoRec(rawWeapons?.reserve, { fists: 0, bat: 0, pistol: 24, smg: 56, grenade: 2 }),
         },
       };
 

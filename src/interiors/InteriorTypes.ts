@@ -29,7 +29,8 @@ export type MenuItemId =
   | 'kobra_pistol'
   | 'pistol_ammo_box'
   | 'viper_smg'
-  | 'smg_ammo_box';
+  | 'smg_ammo_box'
+  | 'frag_grenade';
 
 export interface ActivityProgress {
   fitnessLevel: number;
@@ -54,8 +55,8 @@ export interface ShopItemDef {
   oneTimeCollectible?: boolean;
   fitnessBonus?: boolean;
   celebrationCheering?: boolean;
-  grantWeaponId?: 'bat' | 'pistol' | 'smg';
-  grantAmmoWeaponId?: 'pistol' | 'smg';
+  grantWeaponId?: 'bat' | 'pistol' | 'smg' | 'grenade';
+  grantAmmoWeaponId?: 'pistol' | 'smg' | 'grenade';
   grantAmmoAmount?: number;
 }
 

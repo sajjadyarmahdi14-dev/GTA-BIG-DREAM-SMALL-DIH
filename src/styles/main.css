@@ -2693,11 +2693,6 @@ body.touch-layout .hud-weapon-box {
   padding: 4px 8px;
 }
 
-body.touch-layout.touch-landscape .hud-quick-actions {
-  flex-wrap: wrap;
-  max-width: 240px;
-}
-
 @media (max-height: 460px) {
   .pause-panel {
     padding: 12px 16px;
@@ -2712,6 +2707,349 @@ body.touch-layout.touch-landscape .hud-quick-actions {
     font-size: 11px;
   }
 }
+
+/* ===== PHASE 13 — HUD & MOBILE CONTROLS RECONSTRUCTION ===== */
+
+.hud-top-right {
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  padding: 9px 11px;
+  gap: 5px;
+  border-radius: 11px;
+  background: rgba(11, 16, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+}
+
+.hud-money {
+  font-size: 19px;
+  line-height: 1.05;
+}
+
+.hud-stat-row {
+  gap: 6px;
+}
+
+.hud-stat-label {
+  font-size: 10px;
+  min-width: 30px;
+}
+
+.hud-stat-val {
+  font-size: 10px;
+  min-width: 24px;
+}
+
+.hud-bar-track {
+  height: 7px;
+}
+
+.hud-meta {
+  font-size: 10px;
+  gap: 6px;
+  opacity: 0.9;
+}
+
+.hud-quick-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.hud-quick-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 3px 2px;
+  font-size: 9px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.hud-weapon-box {
+  padding: 5px 8px;
+  margin-top: 1px;
+}
+
+.hud-weapon-name {
+  font-size: 11px;
+}
+
+.hud-weapon-ammo {
+  font-size: 11px;
+}
+
+.hud-bottom-left {
+  width: auto;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(10, 15, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+#minimap-canvas {
+  width: 146px;
+  height: 146px;
+  display: block;
+  border-radius: 8px;
+}
+
+.hud-bottom-center#controls-banner {
+  bottom: 10px;
+  padding: 4px 11px;
+  font-size: 10px;
+  gap: 6px;
+  white-space: nowrap;
+  max-width: calc(100vw - 360px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  background: rgba(11, 16, 28, 0.66);
+}
+
+.mission-tracker {
+  top: 12px;
+  left: 12px;
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+
+/* Strict non-overlapping mobile HUD & thumb layout across 667x375, 844x390, 915x412 */
+body.touch-layout #controls-banner,
+body.touch-layout .hud-quick-actions,
+body.touch-layout .hud-bottom-left .minimap-caption {
+  display: none !important;
+}
+
+body.touch-layout .hud-bottom-left {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  right: auto;
+  bottom: auto;
+  width: 84px;
+  height: 84px;
+  padding: 3px;
+  border-radius: 10px;
+}
+
+body.touch-layout #minimap-canvas {
+  width: 76px;
+  height: 76px;
+  border-radius: 7px;
+}
+
+body.touch-layout .touch-top-bar {
+  position: fixed;
+  top: 8px;
+  left: 100px;
+  right: auto;
+  transform: none;
+  width: auto;
+  max-width: calc(100vw - 294px);
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 0;
+  z-index: 25;
+}
+
+body.touch-layout .touch-top-bar .touch-btn {
+  padding: 4px 8px;
+  font-size: 10px;
+  min-height: 24px;
+  line-height: 1;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+body.touch-layout .mission-tracker {
+  position: fixed;
+  top: 38px;
+  left: 100px;
+  right: auto;
+  width: auto;
+  max-width: calc(100vw - 294px);
+  padding: 4px 8px;
+  margin: 0;
+  border-radius: 8px;
+}
+
+body.touch-layout .mission-tracker-title {
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.touch-layout .mission-tracker-obj {
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.touch-layout .mission-tracker-meta,
+body.touch-layout .mission-tracker-optional {
+  display: none;
+}
+
+body.touch-layout .hud-top-right,
+body.touch-layout.touch-landscape .hud-top-right,
+body.touch-layout.touch-portrait .hud-top-right {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  left: auto;
+  width: 176px;
+  max-width: 176px;
+  padding: 6px 8px;
+  gap: 3px;
+  border-radius: 9px;
+}
+
+body.touch-layout .hud-top-right .hud-money {
+  font-size: 14px;
+}
+
+body.touch-layout .hud-top-right .hud-meta {
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.touch-layout .hud-top-right .hud-weapon-box {
+  padding: 3px 6px;
+}
+
+body.touch-layout .hud-top-right .hud-weapon-name,
+body.touch-layout .hud-top-right .hud-weapon-ammo {
+  font-size: 9px;
+}
+
+body.touch-layout .companion-panel {
+  top: 102px;
+  right: 8px;
+  width: 176px;
+  padding: 4px 6px;
+}
+
+body.touch-layout #touch-walk-controls .touch-left-cluster {
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+body.touch-layout #touch-walk-controls .joystick-base {
+  width: 98px;
+  height: 98px;
+}
+
+body.touch-layout #touch-walk-controls .touch-sprint-pill {
+  width: 44px;
+  height: 30px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0;
+}
+
+body.touch-layout #touch-walk-controls .touch-right-cluster {
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  width: auto;
+}
+
+body.touch-layout .touch-context-row {
+  display: flex;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+body.touch-layout .touch-context-row .touch-btn {
+  padding: 4px 9px;
+  font-size: 10px;
+  min-height: 26px;
+  border-radius: 999px;
+}
+
+body.touch-layout .touch-combat-arc {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+body.touch-layout .touch-combat-sub {
+  display: flex;
+  gap: 6px;
+}
+
+body.touch-layout .touch-round-xs {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0;
+}
+
+body.touch-layout .touch-action-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+body.touch-layout .touch-hit-main {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+  background: rgba(235, 76, 86, 0.42);
+  border-color: rgba(255, 130, 140, 0.72);
+}
+
+body.touch-layout .touch-jump-sub {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+body.touch-layout #touch-drive-controls .touch-left-cluster {
+  left: 12px;
+  bottom: 12px;
+  gap: 8px;
+}
+
+body.touch-layout #touch-drive-controls .touch-steer-btn {
+  width: 62px;
+  height: 54px;
+}
+
+body.touch-layout #touch-drive-controls .touch-right-cluster {
+  right: 12px;
+  bottom: 12px;
+  gap: 6px;
+}
+
+body.touch-layout #touch-drive-controls .touch-pedal-brake,
+body.touch-layout #touch-drive-controls .touch-pedal-gas {
+  width: 62px;
+  height: 56px;
+}
+
 
 
 

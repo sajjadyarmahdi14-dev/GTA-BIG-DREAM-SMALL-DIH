@@ -10,6 +10,7 @@ export class WeaponMeshBuilder {
   private gripMat: THREE.MeshStandardMaterial;
   private woodMat: THREE.MeshStandardMaterial;
   private goldGlowMat: THREE.MeshStandardMaterial;
+  private oliveMat: THREE.MeshStandardMaterial;
 
   constructor() {
     this.metalDarkMat = this.trackMat(
@@ -30,6 +31,13 @@ export class WeaponMeshBuilder {
         emissive: 0xff9f1a,
         emissiveIntensity: 0.75,
         roughness: 0.3,
+      }),
+    );
+    this.oliveMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x4b6b36,
+        roughness: 0.58,
+        metalness: 0.16,
       }),
     );
   }
@@ -160,6 +168,33 @@ export class WeaponMeshBuilder {
       return { group, muzzleFlash, muzzleLocalPos };
     }
 
+    if (weaponId === 'grenade') {
+      const shell = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(0.064, 10, 8)),
+        this.oliveMat,
+      );
+      shell.scale.set(0.95, 1.15, 0.95);
+      const collar = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.036, 8)),
+        this.metalDarkMat,
+      );
+      collar.position.set(0, 0.082, 0);
+      const spoon = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.014, 0.068, 0.024)),
+        this.metalSilverMat,
+      );
+      spoon.position.set(0.028, 0.056, 0);
+      spoon.rotation.z = -0.22;
+      const ring = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.018, 0.004, 6, 12)),
+        this.goldGlowMat,
+      );
+      ring.position.set(-0.026, 0.088, 0.014);
+      group.add(shell, collar, spoon, ring);
+      group.position.set(0, -0.01, -0.02);
+      return { group, muzzleFlash: null, muzzleLocalPos };
+    }
+
     return { group, muzzleFlash: null, muzzleLocalPos };
   }
 
@@ -168,13 +203,13 @@ export class WeaponMeshBuilder {
     const { group: inner } = this.createEquippedMesh(weaponId);
     inner.rotation.set(0, 0, 0.25);
     inner.position.set(0, 0.55, 0);
-    inner.scale.setScalar(weaponId === 'bat' ? 1.15 : 1.55);
+    inner.scale.setScalar(weaponId === 'bat' ? 1.15 : weaponId === 'grenade' ? 1.35 : 1.55);
     grp.add(inner);
 
     const ringMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: weaponId === 'smg' ? 0xff4f5e : weaponId === 'pistol' ? 0x34d890 : 0xf2a93b,
-        emissive: weaponId === 'smg' ? 0xc82236 : weaponId === 'pistol' ? 0x168052 : 0xa66b14,
+        color: weaponId === 'smg' ? 0xff4f5e : weaponId === 'pistol' ? 0x34d890 : weaponId === 'grenade' ? 0x66b848 : 0xf2a93b,
+        emissive: weaponId === 'smg' ? 0xc82236 : weaponId === 'pistol' ? 0x168052 : weaponId === 'grenade' ? 0x2b6e1d : 0xa66b14,
         emissiveIntensity: 0.72,
         roughness: 0.35,
       }),

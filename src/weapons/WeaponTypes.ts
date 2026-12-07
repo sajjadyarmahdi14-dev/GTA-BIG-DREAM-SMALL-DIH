@@ -1,6 +1,6 @@
-export type WeaponId = 'fists' | 'bat' | 'pistol' | 'smg';
+export type WeaponId = 'fists' | 'bat' | 'pistol' | 'smg' | 'grenade';
 
-export type WeaponCategory = 'melee' | 'handgun' | 'smg';
+export type WeaponCategory = 'melee' | 'handgun' | 'smg' | 'explosive';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -49,7 +49,7 @@ export interface WeaponHudSnapshot {
   reserveByWeapon: Record<WeaponId, number>;
 }
 
-export const WEAPON_ORDER: WeaponId[] = ['fists', 'bat', 'pistol', 'smg'];
+export const WEAPON_ORDER: WeaponId[] = ['fists', 'bat', 'pistol', 'smg', 'grenade'];
 
 export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   fists: {
@@ -131,5 +131,25 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     ammoPackSize: 56,
     ammoPackPrice: 110,
     description: 'Rapid-fire micro submachine gun built for close urban defense.',
+  },
+  grenade: {
+    id: 'grenade',
+    slot: 5,
+    name: 'M67 Frag Grenade',
+    shortName: 'FRAG GREN',
+    category: 'explosive',
+    damage: 135,
+    headshotMult: 1,
+    fireIntervalSec: 0.82,
+    range: 22,
+    magSize: 1,
+    maxReserve: 6,
+    reloadSec: 0.45,
+    spreadRad: 0.015,
+    automatic: false,
+    price: 95,
+    ammoPackSize: 2,
+    ammoPackPrice: 95,
+    description: 'Timed fragmentation grenade with arc throw & blast physics.',
   },
 };

@@ -582,27 +582,38 @@ export class NPCManager {
     forwardZ: number,
     range = 2.45,
   ): NPCEntity | null {
-    let best: NPCEntity | null = null;
-    let bestDist = range;
+    const list = this.findMeleeTargetsInCone(px, py, pz, forwardX, forwardZ, range, 0.15, 1);
+    return list[0] ?? null;
+  }
+
+  public findMeleeTargetsInCone(
+    px: number,
+    py: number,
+    pz: number,
+    forwardX: number,
+    forwardZ: number,
+    range = 2.45,
+    minDot = 0.18,
+    maxTargets = 2,
+  ): NPCEntity[] {
+    const scored: Array<{ npc: NPCEntity; dist: number }> = [];
 
     for (const npc of this.npcs) {
-      if (!npc.isAlive() || npc.state === 'RidingVehicle') continue;
+      if (!npc.isAlive() || npc.state === 'RidingVehicle' || npc.getupTimer > 0) continue;
       if (Math.abs(npc.y - py) > 2.2) continue;
       const dx = npc.x - px;
       const dz = npc.z - pz;
       const dist = Math.hypot(dx, dz);
       if (dist > range) continue;
-      if (dist > 0.3) {
+      if (dist > 0.25) {
         const dot = (dx / dist) * forwardX + (dz / dist) * forwardZ;
-        if (dot < 0.15) continue;
+        if (dot < minDot) continue;
       }
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = npc;
-      }
+      scored.push({ npc, dist });
     }
 
-    return best;
+    scored.sort((a, b) => a.dist - b.dist);
+    return scored.slice(0, maxTargets).map((s) => s.npc);
   }
 
   public findBulletHit(
@@ -613,10 +624,11 @@ export class NPCManager {
     dirY: number,
     dirZ: number,
     maxDist: number,
-  ): { npc: NPCEntity; distance: number; isHeadshot: boolean } | null {
+  ): { npc: NPCEntity; distance: number; isHeadshot: boolean; hitZone: 'head' | 'torso' | 'legs' } | null {
     let bestNpc: NPCEntity | null = null;
     let bestT = maxDist;
     let bestHead = false;
+    let bestZone: 'head' | 'torso' | 'legs' = 'torso';
 
     for (const npc of this.npcs) {
       if (!npc.isAlive() || npc.state === 'RidingVehicle') continue;
@@ -641,9 +653,47 @@ export class NPCManager {
       bestT = proj;
       bestNpc = npc;
       bestHead = closestY >= topY - 0.36;
+      bestZone = bestHead ? 'head' : closestY < feetY + 0.78 ? 'legs' : 'torso';
     }
 
-    return bestNpc ? { npc: bestNpc, distance: bestT, isHeadshot: bestHead } : null;
+    return bestNpc ? { npc: bestNpc, distance: bestT, isHeadshot: bestHead, hitZone: bestZone } : null;
+  }
+
+  public affectNpcsInBlast(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    maxDamage: number,
+    hasLosFn?: (tx: number, ty: number, tz: number) => boolean,
+    onNpcDamaged?: (npc: NPCEntity, dmg: number, killed: boolean) => void,
+  ): number {
+    let count = 0;
+    for (const npc of this.npcs) {
+      if (!npc.isAlive() || npc.state === 'RidingVehicle') continue;
+      const dx = npc.x - cx;
+      const dy = npc.feetY + 0.85 - cy;
+      const dz = npc.z - cz;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > radius) continue;
+
+      const occluded = hasLosFn ? !hasLosFn(npc.x, npc.feetY + 0.9, npc.z) : false;
+      const falloff = Math.pow(Math.max(0, 1 - dist / radius), 1.2) * (occluded ? 0.38 : 1.0);
+      const dmg = Math.max(8, Math.round(maxDamage * falloff));
+      const hLen = Math.hypot(dx, dz) || 1;
+      const pushHoriz = 6.5 + 9.5 * falloff;
+      const pushUp = 2.8 + 5.2 * falloff;
+      const hit = npc.takeDamage(dmg, cx, cz, true, 'explosion', {
+        hitZone: 'torso',
+        knockdown: true,
+        ignoreBlock: true,
+        impulseHoriz: (dx / hLen) * 0 + pushHoriz,
+        impulseUp: pushUp,
+      });
+      count++;
+      onNpcDamaged?.(npc, dmg, hit.knockedOut);
+    }
+    return count;
   }
 
   public notifyViolenceAt(x: number, z: number, offenderIsPlayer: boolean, radius = 20): void {
@@ -826,15 +876,28 @@ export class NPCManager {
         const localFwd = dx * fwdX + dz * fwdZ;
         const localSide = dx * rightX + dz * rightZ;
 
-        if (Math.abs(localFwd) <= halfL && Math.abs(localSide) <= halfW && speed > 2.6) {
-          const dmg = speed > 3.6 ? Math.min(95, Math.round(speed * 5.2)) : 4;
-          npc.takeDamage(dmg, v.x, v.z, v.occupied, v.occupied ? 'player' : 'traffic');
+        if (Math.abs(localFwd) <= halfL && Math.abs(localSide) <= halfW && speed > 2.4) {
+          const massMult = v.spec.massFactor ? THREE.MathUtils.clamp(v.spec.massFactor, 0.85, 1.55) : 1.0;
+          const dmg = speed >= 14.5 ? 110 : speed > 3.2 ? Math.min(82, Math.round(speed * 5.0 * massMult)) : 8;
           const pushSign = localSide >= 0 ? 1 : -1;
-          npc.vx = fwdX * speed * 0.62 + rightX * pushSign * Math.min(6.5, speed * 0.45);
-          npc.vz = fwdZ * speed * 0.62 + rightZ * pushSign * Math.min(6.5, speed * 0.45);
-          npc.vy = Math.max(npc.vy, speed > 7 ? 3.8 : 1.6);
+          const pushVx = fwdX * speed * 0.72 + rightX * pushSign * Math.min(7.5, speed * 0.55);
+          const pushVz = fwdZ * speed * 0.72 + rightZ * pushSign * Math.min(7.5, speed * 0.55);
+          const pushVy = speed > 10 ? 5.1 : speed > 5.5 ? 3.2 : 1.6;
+          npc.takeDamage(dmg, v.x, v.z, v.occupied, v.occupied ? 'player' : 'traffic', {
+            hitZone: 'torso',
+            knockdown: speed >= 3.2,
+            ignoreBlock: true,
+            impulseUp: pushVy,
+            impulseHoriz: Math.hypot(pushVx, pushVz),
+          });
+          npc.vx = pushVx;
+          npc.vz = pushVz;
+          npc.vy = Math.max(npc.vy, pushVy);
           npc.y += 0.08;
-          npc.displaceSafe(rightX * pushSign * 0.42 + fwdX * 0.22, rightZ * pushSign * 0.42 + fwdZ * 0.22, this.physics);
+          npc.displaceSafe(rightX * pushSign * 0.45 + fwdX * 0.25, rightZ * pushSign * 0.45 + fwdZ * 0.25, this.physics);
+          v.forwardSpeed *= 0.94;
+          v.velX *= 0.94;
+          v.velZ *= 0.94;
           this.onVehicleStruckNpc?.(npc, v, v.occupied);
           continue;
         }
@@ -859,28 +922,25 @@ export class NPCManager {
       const npc = this.npcs[i];
       const distToPlayer = Math.hypot(npc.x - playerX, npc.z - playerZ);
 
-      // Recovery from incapacitated
+      // Hybrid Ragdoll physics, non-lethal getup recovery & permanent death state
       if (npc.state === 'Incapacitated') {
-        npc.recoverTimer -= dt;
-        npc.updateVisualAnimation(dt, 0);
-        if (npc.recoverTimer <= 0) {
-          if (npc.spec.isMissionHostile) {
-            // Stay incapacitated cleanly during active combat objectives
-            npc.recoverTimer = 999;
-            continue;
-          }
-          if (npc.spec.role === 'police') {
+        const ragState = npc.stepRagdollAndGetup(dt, this.physics);
+        if (ragState === 'done') {
+          continue;
+        }
+        if (npc.isLethalDeath && !npc.spec.isMissionHostile) {
+          if (npc.spec.role === 'special' || npc.isCompanion) {
+            npc.recoverTimer -= dt;
+            if (npc.recoverTimer <= 0) {
+              npc.health = npc.maxHealth;
+              npc.postRecoveryState = npc.isCompanion ? 'Following' : 'Idle';
+              npc.startGetupRecovery();
+            }
+          } else if (npc.spec.role === 'police' && distToPlayer > 78) {
             npc.dispose(this.scene, this.physics);
             this.npcs.splice(i, 1);
             i--;
-            continue;
           }
-          npc.health = npc.maxHealth;
-          npc.collider.setEnabled(true);
-          npc.mesh.root.rotation.set(0, npc.yaw, 0);
-          npc.state = npc.isCompanion ? 'Following' : 'Idle';
-          npc.stateTimer = 2.0;
-          npc.syncVisualPosition();
         }
         continue;
       }
@@ -980,12 +1040,20 @@ export class NPCManager {
           npc.vx *= 0.6;
           npc.vz *= 0.6;
           if (npc.punchCooldown <= 0 && Math.abs(npc.y - playerY) < 2.1) {
-            npc.punchAnimTimer = 0.28;
-            npc.punchCooldown = npc.spec.role === 'police' ? 1.05 : 1.35;
-            playerHitDamage += npc.spec.specialId === 'sajjad' ? 14 : npc.spec.role === 'police' ? 11 : 8;
-            if (npc.spec.role === 'police') playerHitByCop = true;
-            attackerX = npc.x;
-            attackerZ = npc.z;
+            const roll = Math.random();
+            if (roll < 0.22 && !npc.npcBlocking && npc.health > 25) {
+              npc.npcBlockTimer = 0.65;
+              npc.punchCooldown = 0.65;
+            } else {
+              npc.meleeActionClip = roll < 0.55 ? 'melee_jab' : roll < 0.82 ? 'melee_cross' : 'melee_kick_r';
+              npc.punchAnimTimer = 0.34;
+              npc.punchCooldown = npc.spec.role === 'police' ? 1.0 : 1.28;
+              const baseDmg = npc.spec.specialId === 'sajjad' ? 14 : npc.spec.role === 'police' ? 11 : 8;
+              playerHitDamage += npc.meleeActionClip === 'melee_kick_r' ? baseDmg + 4 : baseDmg;
+              if (npc.spec.role === 'police') playerHitByCop = true;
+              attackerX = npc.x;
+              attackerZ = npc.z;
+            }
           }
         }
       } else if (npc.state === 'Fleeing') {

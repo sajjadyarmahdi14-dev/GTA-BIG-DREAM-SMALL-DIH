@@ -1,9 +1,17 @@
 import * as THREE from 'three';
+import type { AudioSystem } from '../audio/AudioSystem.ts';
+import type { EffectsManager } from '../effects/EffectsManager.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
+import type { WorldInteractionSystem } from '../physics/WorldInteractionSystem.ts';
 import { ROAD_TOP_Y, SIDEWALK_TOP_Y } from '../world/WorldMapData.ts';
 import { Vehicle } from './Vehicle.ts';
 import { VehicleMeshBuilder } from './VehicleMeshBuilder.ts';
-import { stepVehiclePhysics, type DrivingInput, type VehicleStepOutcome } from './VehiclePhysics.ts';
+import {
+  stepVehiclePhysics,
+  type DrivingInput,
+  type VehiclePhysicsContext,
+  type VehicleStepOutcome,
+} from './VehiclePhysics.ts';
 import type { VehicleSpawnSpec } from './VehicleTypes.ts';
 
 const PARKED_SPAWNS: VehicleSpawnSpec[] = [
@@ -81,12 +89,28 @@ export class VehicleManager {
   private vehicles: Vehicle[] = [];
   private vehicleByCollider = new Map<number, Vehicle>();
   private exteriorHidden = false;
+  private interaction?: WorldInteractionSystem;
+  private effects?: EffectsManager;
+  private audio?: AudioSystem;
+  private onVehicleWreckedCb?: (vehicle: Vehicle) => void;
 
   public activeVehicle: Vehicle | null = null;
 
   constructor(scene: THREE.Scene, physics: PhysicsWorld) {
     this.scene = scene;
     this.physics = physics;
+  }
+
+  public setWorldHooks(hooks: {
+    interaction: WorldInteractionSystem;
+    effects: EffectsManager;
+    audio: AudioSystem;
+    onVehicleWrecked?: (vehicle: Vehicle) => void;
+  }): void {
+    this.interaction = hooks.interaction;
+    this.effects = hooks.effects;
+    this.audio = hooks.audio;
+    this.onVehicleWreckedCb = hooks.onVehicleWrecked;
   }
 
   public spawnInitialParkedVehicles(): void {
@@ -134,7 +158,7 @@ export class VehicleManager {
     let bestDist = maxDistance;
 
     for (const v of this.vehicles) {
-      if (v.occupied) continue;
+      if (v.occupied || v.wrecked) continue;
       const dy = Math.abs(v.y - py);
       if (dy > 2.4) continue;
       const dist = Math.hypot(v.x - px, v.z - pz);
@@ -214,6 +238,97 @@ export class VehicleManager {
     return v;
   }
 
+  private resolveVehicleToVehicleHit(
+    v: Vehicle,
+    otherHandle: number,
+    pushX: number,
+    pushZ: number,
+    impactSpeed: number,
+    approachDot: number,
+  ): boolean {
+    const other = this.vehicleByCollider.get(otherHandle);
+    if (!other || other === v) return false;
+
+    const mA = v.spec.massFactor;
+    const mB = other.spec.massFactor;
+    const relVn = (v.velX - other.velX) * pushX + (v.velZ - other.velZ) * pushZ;
+    if (relVn > 0) {
+      const restitution = 0.28 + 0.16 * approachDot;
+      const j = ((1 + restitution) * relVn) / (1 / mA + 1 / mB);
+      const dvA = j / mA;
+      const dvB = j / mB;
+
+      v.velX -= pushX * dvA;
+      v.velZ -= pushZ * dvA;
+      other.velX += pushX * dvB;
+      other.velZ += pushZ * dvB;
+
+      // Angular yaw deflection scaled by mass imbalance
+      const fxA = -Math.sin(v.yaw);
+      const fzA = -Math.cos(v.yaw);
+      const crossYaw = fxA * pushZ - fzA * pushX;
+      v.yawVel = THREE.MathUtils.clamp(v.yawVel + crossYaw * dvA * 0.25, -2.5, 2.5);
+      other.yawVel = THREE.MathUtils.clamp(other.yawVel - crossYaw * dvB * 0.35, -3.2, 3.2);
+    }
+
+    other.x += pushX * 0.065;
+    other.z += pushZ * 0.065;
+    other.heaveVel -= Math.min(0.85, impactSpeed * 0.09);
+    v.heaveVel -= Math.min(0.65, impactSpeed * 0.06);
+
+    if (impactSpeed * approachDot > 3.2) {
+      this.audio?.playMetalHit(Math.min(1, impactSpeed / 18));
+      const dmgToOther = impactSpeed * approachDot * (1.8 * (mA / (mA + mB)));
+      const localOtherFwd =
+        (-Math.sin(other.yaw) * -pushX + -Math.cos(other.yaw) * -pushZ) >= 0 ? 1 : -1;
+      const res = other.applyDamage(dmgToOther, localOtherFwd, 0.3);
+      if (res.justWrecked) {
+        this.handleWreckedVehicleExplosion(other);
+      }
+    }
+
+    other.syncTransforms();
+    return true;
+  }
+
+  public handleWreckedVehicleExplosion(v: Vehicle): void {
+    this.onVehicleWreckedCb?.(v);
+    this.interaction?.triggerExplosion({
+      x: v.x,
+      y: v.y + v.spec.halfHeight * 0.7,
+      z: v.z,
+      radius: 9.5,
+      maxDamage: 105,
+      maxImpulse: 14,
+      attackerIsPlayer: v.occupied,
+      sourceVehicleId: v.id,
+    });
+  }
+
+  public getPhysicsContext(
+    v: Vehicle,
+    extraCollisionHook?: (
+      otherHandle: number,
+      pushX: number,
+      pushZ: number,
+      impactSpeed: number,
+      approachDot: number,
+    ) => boolean,
+  ): VehiclePhysicsContext {
+    return {
+      interaction: this.interaction,
+      effects: this.effects,
+      audio: this.audio,
+      onVehicleWrecked: (wreckedV) => this.handleWreckedVehicleExplosion(wreckedV),
+      onVehicleCollision: (otherHandle, pushX, pushZ, speed, approachDot) => {
+        if (this.resolveVehicleToVehicleHit(v, otherHandle, pushX, pushZ, speed, approachDot)) {
+          return true;
+        }
+        return extraCollisionHook ? extraCollisionHook(otherHandle, pushX, pushZ, speed, approachDot) : false;
+      },
+    };
+  }
+
   public updateActiveVehicle(
     dt: number,
     input: DrivingInput,
@@ -223,29 +338,16 @@ export class VehicleManager {
     if (!v) return null;
 
     const exclude = new Set<number>([v.collider.handle, playerColliderHandle]);
-
-    return stepVehiclePhysics(v, input, dt, this.physics, exclude, (otherHandle, pushX, pushZ, speed) => {
-      const other = this.vehicleByCollider.get(otherHandle);
-      if (!other || other === v) return;
-      // Transfer arcade momentum nudge & crisp separation to parked/traffic vehicle
-      const transfer = Math.min(12, speed * (v.spec.massFactor / other.spec.massFactor) * 0.65);
-      other.velX += pushX * transfer;
-      other.velZ += pushZ * transfer;
-      other.x += pushX * 0.08;
-      other.z += pushZ * 0.08;
-      other.heaveVel -= Math.min(0.6, speed * 0.08);
-      v.heaveVel -= Math.min(0.6, speed * 0.06);
-      other.syncTransforms();
-    });
+    return stepVehiclePhysics(v, input, dt, this.physics, exclude, this.getPhysicsContext(v));
   }
 
   /**
-   * Gently settles any non-active parked vehicles that were bumped by the player.
+   * Gently settles any non-active parked vehicles that were bumped by the player or explosions.
    */
   public settleIdleVehicles(dt: number, playerColliderHandle: number): void {
     for (const v of this.vehicles) {
       if (v === this.activeVehicle || v.isTraffic || v.isPolice) continue;
-      if (Math.hypot(v.velX, v.velZ) > 0.08) {
+      if (Math.hypot(v.velX, v.velZ) > 0.08 || Math.abs(v.yawVel) > 0.04) {
         const exclude = new Set<number>([v.collider.handle, playerColliderHandle]);
         stepVehiclePhysics(
           v,
@@ -253,8 +355,55 @@ export class VehicleManager {
           dt,
           this.physics,
           exclude,
+          this.getPhysicsContext(v),
         );
       }
+    }
+  }
+
+  public updateDamageVisuals(dt: number, px: number, pz: number): void {
+    if (!this.effects) return;
+    for (const v of this.vehicles) {
+      if (v !== this.activeVehicle) {
+        const dx = v.x - px;
+        const dz = v.z - pz;
+        if (dx * dx + dz * dz > 98 * 98) continue;
+      }
+      v.updateDamageEffects(dt, this.effects);
+    }
+  }
+
+  public affectVehiclesInBlast(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    maxDamage: number,
+    maxImpulse: number,
+    sourceVehicleId?: string,
+  ): void {
+    for (const v of this.vehicles) {
+      if (v.id === sourceVehicleId) continue;
+      const dx = v.x - x;
+      const dy = v.y - y;
+      const dz = v.z - z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > radius * 1.15) continue;
+
+      const falloff = Math.max(0.12, 1 - dist / (radius * 1.15));
+      const hLen = Math.hypot(dx, dz) || 1;
+      const push = (maxImpulse * falloff) / Math.max(0.75, v.spec.massFactor);
+      v.velX += (dx / hLen) * push;
+      v.velZ += (dz / hLen) * push;
+      v.velY = Math.max(v.velY, 2.2 * falloff);
+      v.yawVel = THREE.MathUtils.clamp(v.yawVel + (Math.random() - 0.5) * 3.0 * falloff, -3.5, 3.5);
+      v.heaveVel -= Math.min(0.9, 0.7 * falloff);
+
+      const dmgRes = v.applyDamage(maxDamage * falloff, 0, 0.5);
+      if (dmgRes.justWrecked) {
+        this.handleWreckedVehicleExplosion(v);
+      }
+      v.syncTransforms();
     }
   }
 

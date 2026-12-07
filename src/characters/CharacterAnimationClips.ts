@@ -82,9 +82,24 @@ export type SkeletalClipName =
   | 'fall_loop'
   | 'land_recover'
   | 'melee_jab'
+  | 'melee_cross'
   | 'melee_hook'
+  | 'melee_uppercut'
+  | 'melee_body'
+  | 'melee_kick_l'
+  | 'melee_kick_r'
   | 'melee_bat'
+  | 'melee_throw'
+  | 'combat_block'
+  | 'combat_dodge_l'
+  | 'combat_dodge_r'
+  | 'combat_dodge_back'
   | 'hit_react'
+  | 'hit_react_head'
+  | 'hit_react_torso'
+  | 'hit_react_heavy'
+  | 'getup_back'
+  | 'getup_front'
   | 'death'
   | 'aim_pistol'
   | 'aim_smg'
@@ -770,68 +785,307 @@ export function createSharedCharacterClips(): Record<SkeletalClipName, THREE.Ani
     };
   });
 
-  // 2-hit boxing combo + melee bat swing (upper body + torso twist, 100% overrides locomotion upper body)
-  const melee_jab = sampleClipFromEvaluator('melee_jab', 0.34, 14, upperBones, false, (p) => {
-    const snap = p < 0.42 ? Math.sin((p / 0.42) * Math.PI * 0.5) : Math.max(0, 1 - (p - 0.42) / 0.58);
+  // Full-body combat strikes, blocks, dodges, directional hit reacts & ragdoll recoveries
+  const buildStrikePose = (
+    ext: number,
+    leadBias: number,
+    torsoYaw: number,
+    torsoPitch: number,
+    hipDrop: number,
+    stepZ: number,
+    armL: [number, number, number],
+    forearmL: number,
+    armR: [number, number, number],
+    forearmR: number,
+  ): BonePoseMap => {
+    const thighF = 0.28 * stepZ + hipDrop * 0.6;
+    const shinF = -0.34 * Math.abs(stepZ) - hipDrop * 1.15 - 0.08;
+    const thighB = -0.24 * stepZ + hipDrop * 0.4;
+    const shinB = -0.14 - hipDrop * 0.85;
     return {
-      [BONE_SPINE]: [-0.1 * snap, 0.38 * snap, 0],
-      [BONE_CHEST]: [-0.08 * snap, 0.42 * snap, 0],
-      [BONE_NECK]: [0.05 * snap, -0.25 * snap, 0],
-      [BONE_HEAD]: [0.06 * snap, -0.35 * snap, 0],
-      [BONE_CLAVICLE_L]: [0, 0.25 * snap, -0.04],
-      [BONE_UPPER_ARM_L]: [1.56 * snap + 0.2, 0.16 * snap, -0.14],
-      [BONE_FOREARM_L]: [0.22 + 0.65 * (1 - snap), 0, 0],
-      [BONE_CLAVICLE_R]: [0, -0.15 * snap, 0.05],
-      [BONE_UPPER_ARM_R]: [0.52, -0.18, 0.24],
-      [BONE_FOREARM_R]: [1.45, 0, -0.12],
+      groundOffset: 0,
+      hipsPos: [0, HIP_REST_Y - hipDrop * 0.28, -0.05 * stepZ],
+      [BONE_HIPS]: [-torsoPitch * 0.25, torsoYaw * 0.45, 0.04 * leadBias * ext],
+      [BONE_SPINE]: [-torsoPitch * 0.45, torsoYaw * 0.48, -0.04 * leadBias * ext],
+      [BONE_CHEST]: [-torsoPitch * 0.5, torsoYaw * 0.56, -0.06 * leadBias * ext],
+      [BONE_NECK]: [torsoPitch * 0.35, -torsoYaw * 0.45, 0],
+      [BONE_HEAD]: [torsoPitch * 0.45, -torsoYaw * 0.58, 0],
+      [BONE_CLAVICLE_L]: [0, -torsoYaw * 0.2, -0.03],
+      [BONE_CLAVICLE_R]: [0, torsoYaw * 0.2, 0.03],
+      [BONE_UPPER_ARM_L]: armL,
+      [BONE_FOREARM_L]: [forearmL, 0, 0.06],
+      [BONE_HAND_L]: [0.08, 0, -0.1],
+      [BONE_UPPER_ARM_R]: armR,
+      [BONE_FOREARM_R]: [forearmR, 0, -0.06],
+      [BONE_HAND_R]: [0.08, 0, 0.1],
+      [BONE_THIGH_L]: [thighF, 0.08, -0.03],
+      [BONE_SHIN_L]: [shinF, 0, 0],
+      [BONE_FOOT_L]: [-(thighF + shinF) * 0.85, 0, 0],
+      [BONE_THIGH_R]: [thighB, -0.08, 0.03],
+      [BONE_SHIN_R]: [shinB, 0, 0],
+      [BONE_FOOT_R]: [-(thighB + shinB) * 0.78 + 0.12 * stepZ, 0, 0],
     };
+  };
+
+  const melee_jab = sampleClipFromEvaluator('melee_jab', 0.32, 14, fullBones, true, (p) => {
+    const ext = Math.sin(Math.min(1, Math.max(0, (p - 0.12) / 0.46)) * Math.PI);
+    const snap = Math.sin(p * Math.PI);
+    return buildStrikePose(
+      ext, -1, -0.44 * ext, 0.14 * snap, 0.05 * snap, snap,
+      [0.45 + 1.18 * ext, -0.14 * ext, -0.12], 1.24 - 1.02 * ext,
+      [0.52, 0.16, 0.22], 1.38,
+    );
   });
 
-  const melee_hook = sampleClipFromEvaluator('melee_hook', 0.42, 16, upperBones, false, (p) => {
+  const melee_cross = sampleClipFromEvaluator('melee_cross', 0.38, 16, fullBones, true, (p) => {
+    const wind = p < 0.22 ? p / 0.22 : 0;
+    const ext = p >= 0.2 ? Math.sin(Math.min(1, (p - 0.2) / 0.48) * Math.PI * 0.5) * (p < 0.7 ? 1 : Math.max(0, 1 - (p - 0.7) / 0.3)) : 0;
+    const step = Math.sin(p * Math.PI);
+    return buildStrikePose(
+      ext, 1, -0.22 * wind + 0.64 * ext, 0.18 * step, 0.07 * step, step * 1.15,
+      [0.55, 0.2, -0.22], 1.42,
+      [0.32 * wind + 1.52 * ext, 0.18 * wind - 0.15 * ext, 0.14], 1.25 - 1.04 * ext,
+    );
+  });
+
+  const melee_hook = sampleClipFromEvaluator('melee_hook', 0.42, 16, fullBones, true, (p) => {
     const wind = p < 0.25 ? p / 0.25 : 0;
-    const hit = p >= 0.25 && p < 0.6 ? Math.sin(((p - 0.25) / 0.35) * Math.PI * 0.5) : p >= 0.6 ? Math.max(0, 1 - (p - 0.6) / 0.4) : 0;
-    const twist = -0.35 * wind + 0.62 * hit;
-    return {
-      [BONE_SPINE]: [-0.12 * hit, -twist * 0.7, 0],
-      [BONE_CHEST]: [-0.1 * hit, -twist, 0],
-      [BONE_HEAD]: [0.08 * hit, twist * 0.65, 0],
-      [BONE_UPPER_ARM_L]: [0.58, 0.2, -0.22],
-      [BONE_FOREARM_L]: [1.48, 0, 0.1],
-      [BONE_CLAVICLE_R]: [0, -twist * 0.35, 0.06],
-      [BONE_UPPER_ARM_R]: [1.42 * hit + 0.35 * wind, -0.45 * wind + 0.55 * hit, 0.45 * hit + 0.14],
-      [BONE_FOREARM_R]: [0.85 * hit + 0.9 * wind, 0, 0.35 * hit],
-      [BONE_HAND_R]: [0.12, 0, 0],
-    };
+    const hit = p >= 0.25 && p < 0.62 ? Math.sin(((p - 0.25) / 0.37) * Math.PI * 0.5) : p >= 0.62 ? Math.max(0, 1 - (p - 0.62) / 0.38) : 0;
+    const twist = -0.36 * wind + 0.72 * hit;
+    return buildStrikePose(
+      hit, 1, twist, 0.16 * hit, 0.08 * hit, hit * 0.9,
+      [0.58, 0.22, -0.24], 1.48,
+      [1.34 * hit + 0.4 * wind, 0.42 * wind - 0.48 * hit, 0.56 * hit + 0.18], 1.05 * hit + 0.85,
+    );
   });
 
-  const melee_bat = sampleClipFromEvaluator('melee_bat', 0.46, 16, upperBones, false, (p) => {
+  const melee_uppercut = sampleClipFromEvaluator('melee_uppercut', 0.44, 16, fullBones, true, (p) => {
+    const dip = p < 0.3 ? Math.sin((p / 0.3) * Math.PI * 0.5) : Math.max(0, 1 - (p - 0.3) / 0.3);
+    const rise = p >= 0.26 ? Math.sin(Math.min(1, (p - 0.26) / 0.5) * Math.PI) : 0;
+    return buildStrikePose(
+      rise, 1, 0.48 * rise - 0.22 * dip, -0.18 * rise + 0.26 * dip, 0.24 * dip + 0.04, rise * 0.75,
+      [0.56, 0.22, -0.22], 1.44,
+      [0.12 * dip + 1.62 * rise, -0.18 * rise, 0.2 * rise + 0.12], 1.32 - 0.4 * rise,
+    );
+  });
+
+  const melee_body = sampleClipFromEvaluator('melee_body', 0.4, 16, fullBones, true, (p) => {
+    const snap = Math.sin(p * Math.PI);
+    const hit = p >= 0.2 && p < 0.65 ? Math.sin(((p - 0.2) / 0.45) * Math.PI) : 0;
+    return buildStrikePose(
+      hit, -1, -0.58 * hit + 0.18 * (1 - hit) * snap, 0.24 * snap, 0.2 * snap, snap * 0.9,
+      [0.86 * hit + 0.35, 0.42 * hit, -0.45 * hit - 0.15], 1.15,
+      [0.56, -0.18, 0.22], 1.42,
+    );
+  });
+
+  const buildKickClip = (name: 'melee_kick_l' | 'melee_kick_r', isRight: boolean) =>
+    sampleClipFromEvaluator(name, 0.48, 18, fullBones, true, (p) => {
+      const chamber = p < 0.32 ? p / 0.32 : p < 0.68 ? 1 : Math.max(0, 1 - (p - 0.68) / 0.32);
+      const snap = p >= 0.24 && p < 0.68 ? Math.sin(((p - 0.24) / 0.44) * Math.PI) : 0;
+      const side = isRight ? 1 : -1;
+      const kickThigh = 0.65 * chamber + 0.92 * snap;
+      const kickShin = -1.35 * chamber + 1.24 * snap;
+      const plantThigh = -0.14 * chamber;
+      const plantShin = -0.18 * chamber;
+      return {
+        groundOffset: 0,
+        hipsPos: [0, HIP_REST_Y - 0.04 * chamber, 0],
+        [BONE_HIPS]: [0.16 * snap, -0.34 * side * snap, 0.08 * side * chamber],
+        [BONE_SPINE]: [0.14 * snap, -0.12 * side * snap, 0.06 * side * chamber],
+        [BONE_CHEST]: [0.12 * snap, 0.22 * side * snap, 0.04 * side * chamber],
+        [BONE_HEAD]: [-0.14 * snap, 0.14 * side * snap, 0],
+        [BONE_UPPER_ARM_L]: [0.68, 0.18, -0.26 - 0.2 * snap],
+        [BONE_FOREARM_L]: [1.22, 0, 0.1],
+        [BONE_UPPER_ARM_R]: [0.68, -0.18, 0.26 + 0.2 * snap],
+        [BONE_FOREARM_R]: [1.22, 0, -0.1],
+        [BONE_THIGH_L]: isRight ? [plantThigh, 0.12, -0.04] : [kickThigh, 0.08 * snap, -0.1 * side],
+        [BONE_SHIN_L]: isRight ? [plantShin, 0, 0] : [kickShin, 0, 0],
+        [BONE_FOOT_L]: isRight ? [-(plantThigh + plantShin), 0, 0] : [0.22 * snap, 0, 0],
+        [BONE_THIGH_R]: isRight ? [kickThigh, -0.08 * snap, 0.1] : [plantThigh, -0.12, 0.04],
+        [BONE_SHIN_R]: isRight ? [kickShin, 0, 0] : [plantShin, 0, 0],
+        [BONE_FOOT_R]: isRight ? [0.22 * snap, 0, 0] : [-(plantThigh + plantShin), 0, 0],
+      };
+    });
+
+  const melee_kick_l = buildKickClip('melee_kick_l', false);
+  const melee_kick_r = buildKickClip('melee_kick_r', true);
+
+  const melee_bat = sampleClipFromEvaluator('melee_bat', 0.48, 18, fullBones, true, (p) => {
     const s = Math.sin(p * Math.PI);
     const swing = p < 0.28 ? -(p / 0.28) : -1 + ((p - 0.28) / 0.42) * 2.1;
     const arc = Math.max(-1, Math.min(1, swing));
+    return buildStrikePose(
+      s, 1, -arc * 0.65, 0.16 * s, 0.08 * s, s * 1.1,
+      [0.9 * s + 0.28, arc * 0.58, -0.22], 1.05,
+      [1.18 * s + 0.36, arc * 0.85, 0.66 * s + 0.2], 0.62,
+    );
+  });
+
+  const melee_throw = sampleClipFromEvaluator('melee_throw', 0.46, 16, fullBones, true, (p) => {
+    const wind = p < 0.32 ? p / 0.32 : Math.max(0, 1 - (p - 0.32) / 0.25);
+    const whip = p >= 0.28 ? Math.sin(Math.min(1, (p - 0.28) / 0.48) * Math.PI) : 0;
+    return buildStrikePose(
+      whip, 1, -0.52 * wind + 0.68 * whip, -0.16 * wind + 0.24 * whip, 0.06 * whip, whip * 1.05,
+      [0.85 * wind + 0.35, 0.22, -0.26], 0.72,
+      [-0.42 * wind + 1.95 * whip, 0.16 * wind, 0.42 * wind - 0.14 * whip], 1.18 - 0.88 * whip,
+    );
+  });
+
+  const combat_block = sampleClipFromEvaluator('combat_block', 1.1, 8, upperBones, false, (p) => {
+    const bob = Math.sin(p * Math.PI * 2) * 0.02;
     return {
-      [BONE_SPINE]: [-0.14 * s, -arc * 0.48, 0],
-      [BONE_CHEST]: [-0.12 * s, -arc * 0.55, 0],
-      [BONE_HEAD]: [0.1 * s, arc * 0.5, 0],
-      [BONE_CLAVICLE_R]: [0, -arc * 0.25, 0.1],
-      [BONE_UPPER_ARM_R]: [1.15 * s + 0.35, arc * 0.85, 0.68 * s + 0.2],
-      [BONE_FOREARM_R]: [0.65, 0, 0.25],
-      [BONE_HAND_R]: [-0.25 * s, 0, -0.3 * s],
-      [BONE_UPPER_ARM_L]: [0.88 * s + 0.25, arc * 0.55, -0.18],
-      [BONE_FOREARM_L]: [1.05, 0, 0],
+      [BONE_SPINE]: [0.1 + bob, 0.14, 0],
+      [BONE_CHEST]: [0.14 + bob, 0.16, 0],
+      [BONE_NECK]: [0.06, -0.14, 0],
+      [BONE_HEAD]: [0.1, -0.12, 0],
+      [BONE_CLAVICLE_L]: [0, -0.16, -0.02],
+      [BONE_CLAVICLE_R]: [0, 0.16, 0.02],
+      [BONE_UPPER_ARM_L]: [1.18 + bob, -0.36, 0.28],
+      [BONE_FOREARM_L]: [1.62, -0.28, -0.18],
+      [BONE_HAND_L]: [0.16, 0, 0.14],
+      [BONE_UPPER_ARM_R]: [1.22 + bob, 0.36, -0.28],
+      [BONE_FOREARM_R]: [1.65, 0.28, 0.18],
+      [BONE_HAND_R]: [0.16, 0, -0.14],
     };
   });
+
+  const buildDodgeClip = (name: 'combat_dodge_l' | 'combat_dodge_r' | 'combat_dodge_back', dx: number, dz: number) =>
+    sampleClipFromEvaluator(name, 0.38, 14, fullBones, true, (p) => {
+      const arc = Math.sin(p * Math.PI);
+      return {
+        groundOffset: 0,
+        hipsPos: [dx * 0.24 * arc, HIP_REST_Y - 0.16 * arc, dz * 0.22 * arc],
+        [BONE_HIPS]: [0.18 * arc, 0.16 * dx * arc, -0.26 * dx * arc],
+        [BONE_SPINE]: [0.22 * arc + 0.14 * dz * arc, -0.18 * dx * arc, -0.16 * dx * arc],
+        [BONE_CHEST]: [0.18 * arc, -0.14 * dx * arc, 0],
+        [BONE_HEAD]: [-0.14 * arc, 0.14 * dx * arc, 0.18 * dx * arc],
+        [BONE_UPPER_ARM_L]: [0.95, 0.35, -0.2],
+        [BONE_FOREARM_L]: [1.45, 0, 0.1],
+        [BONE_UPPER_ARM_R]: [0.95, -0.35, 0.2],
+        [BONE_FOREARM_R]: [1.45, 0, -0.1],
+        [BONE_THIGH_L]: [0.46 * arc, 0.1, -0.12 * arc],
+        [BONE_SHIN_L]: [-0.88 * arc - 0.1, 0, 0],
+        [BONE_FOOT_L]: [0.42 * arc + 0.1, 0, 0],
+        [BONE_THIGH_R]: [0.46 * arc, -0.1, 0.12 * arc],
+        [BONE_SHIN_R]: [-0.88 * arc - 0.1, 0, 0],
+        [BONE_FOOT_R]: [0.42 * arc + 0.1, 0, 0],
+      };
+    });
+
+  const combat_dodge_l = buildDodgeClip('combat_dodge_l', -1, 0);
+  const combat_dodge_r = buildDodgeClip('combat_dodge_r', 1, 0);
+  const combat_dodge_back = buildDodgeClip('combat_dodge_back', 0, 1);
 
   const hit_react = sampleClipFromEvaluator('hit_react', 0.38, 12, upperBones, false, (p) => {
     const flinch = Math.sin(p * Math.PI);
     return {
-      [BONE_SPINE]: [0.24 * flinch, 0.18 * flinch, -0.08 * flinch],
-      [BONE_CHEST]: [0.22 * flinch, 0.16 * flinch, 0],
-      [BONE_NECK]: [0.12 * flinch, -0.1 * flinch, 0],
-      [BONE_HEAD]: [0.24 * flinch, -0.14 * flinch, 0.1 * flinch],
-      [BONE_UPPER_ARM_L]: [-0.25 * flinch + 0.2, 0, -0.35 * flinch - 0.1],
-      [BONE_UPPER_ARM_R]: [-0.15 * flinch + 0.2, 0, 0.38 * flinch + 0.1],
+      [BONE_SPINE]: [0.26 * flinch, 0.18 * flinch, -0.08 * flinch],
+      [BONE_CHEST]: [0.24 * flinch, 0.16 * flinch, 0],
+      [BONE_NECK]: [0.14 * flinch, -0.1 * flinch, 0],
+      [BONE_HEAD]: [0.28 * flinch, -0.16 * flinch, 0.12 * flinch],
+      [BONE_UPPER_ARM_L]: [-0.24 * flinch + 0.2, 0, -0.36 * flinch - 0.1],
+      [BONE_UPPER_ARM_R]: [-0.14 * flinch + 0.2, 0, 0.38 * flinch + 0.1],
       [BONE_FOREARM_L]: [0.85 * flinch + 0.3, 0, 0],
       [BONE_FOREARM_R]: [0.85 * flinch + 0.3, 0, 0],
+    };
+  });
+
+  const hit_react_head = sampleClipFromEvaluator('hit_react_head', 0.4, 12, upperBones, false, (p) => {
+    const f = Math.sin(p * Math.PI);
+    return {
+      [BONE_SPINE]: [0.18 * f, 0.24 * f, -0.12 * f],
+      [BONE_CHEST]: [0.22 * f, 0.28 * f, -0.1 * f],
+      [BONE_NECK]: [0.32 * f, -0.26 * f, 0.18 * f],
+      [BONE_HEAD]: [0.48 * f, -0.38 * f, 0.26 * f],
+      [BONE_UPPER_ARM_L]: [0.42 * f + 0.25, 0.18 * f, -0.42 * f],
+      [BONE_UPPER_ARM_R]: [0.35 * f + 0.25, -0.14 * f, 0.42 * f],
+      [BONE_FOREARM_L]: [1.2 * f + 0.35, 0, 0],
+      [BONE_FOREARM_R]: [1.1 * f + 0.35, 0, 0],
+    };
+  });
+
+  const hit_react_torso = sampleClipFromEvaluator('hit_react_torso', 0.42, 12, upperBones, false, (p) => {
+    const f = Math.sin(p * Math.PI);
+    return {
+      [BONE_SPINE]: [-0.34 * f, 0.12 * f, 0.08 * f],
+      [BONE_CHEST]: [-0.32 * f, 0.08 * f, 0],
+      [BONE_NECK]: [0.18 * f, 0, 0],
+      [BONE_HEAD]: [0.24 * f, 0, 0],
+      [BONE_UPPER_ARM_L]: [0.72 * f, 0.45 * f, -0.14],
+      [BONE_UPPER_ARM_R]: [0.68 * f, -0.45 * f, 0.14],
+      [BONE_FOREARM_L]: [1.35 * f + 0.2, 0, 0.18],
+      [BONE_FOREARM_R]: [1.35 * f + 0.2, 0, -0.18],
+    };
+  });
+
+  const hit_react_heavy = sampleClipFromEvaluator('hit_react_heavy', 0.56, 16, fullBones, true, (p) => {
+    const f = Math.sin(p * Math.PI);
+    return {
+      groundOffset: 0,
+      hipsPos: [0, HIP_REST_Y - 0.14 * f, 0.18 * f],
+      [BONE_HIPS]: [0.32 * f, 0.24 * f, 0.1 * f],
+      [BONE_SPINE]: [0.34 * f, 0.2 * f, -0.1 * f],
+      [BONE_CHEST]: [0.28 * f, 0.16 * f, 0],
+      [BONE_HEAD]: [0.36 * f, -0.22 * f, 0.14 * f],
+      [BONE_UPPER_ARM_L]: [-0.28 * f, 0, -0.72 * f - 0.16],
+      [BONE_UPPER_ARM_R]: [-0.2 * f, 0, 0.72 * f + 0.16],
+      [BONE_FOREARM_L]: [0.7 * f, 0, 0],
+      [BONE_FOREARM_R]: [0.7 * f, 0, 0],
+      [BONE_THIGH_L]: [0.56 * f, 0.1, -0.06],
+      [BONE_SHIN_L]: [-0.88 * f, 0, 0],
+      [BONE_FOOT_L]: [0.32 * f, 0, 0],
+      [BONE_THIGH_R]: [-0.18 * f, -0.1, 0.06],
+      [BONE_SHIN_R]: [-0.46 * f, 0, 0],
+      [BONE_FOOT_R]: [0.52 * f, 0, 0],
+    };
+  });
+
+  const getup_back = sampleClipFromEvaluator('getup_back', 0.95, 20, fullBones, true, (p) => {
+    const push = Math.min(1, p / 0.45);
+    const rise = Math.max(0, (p - 0.35) / 0.65);
+    const crouch = Math.sin(rise * Math.PI) * 0.75;
+    const u = Math.max(0, 1 - rise);
+    return {
+      hipsPos: [0, THREE.MathUtils.lerp(0.24, HIP_REST_Y, rise * (1 - 0.18 * (1 - rise))), 0.08 * u],
+      [BONE_HIPS]: [-Math.PI * 0.46 * u + 0.18 * crouch, 0.14 * u, 0.1 * u],
+      [BONE_SPINE]: [0.42 * push * u + 0.25 * crouch, 0.12 * u, 0],
+      [BONE_CHEST]: [0.38 * push * u + 0.2 * crouch, 0, 0],
+      [BONE_HEAD]: [-0.25 * push * u, 0, 0],
+      [BONE_UPPER_ARM_L]: [-0.55 * u + 0.65 * push, 0, -0.45 * u - 0.12],
+      [BONE_UPPER_ARM_R]: [-0.45 * u + 0.5 * push, 0, 0.45 * u + 0.12],
+      [BONE_FOREARM_L]: [0.75 * push, 0, 0],
+      [BONE_FOREARM_R]: [0.85 * push, 0, 0],
+      [BONE_THIGH_L]: [0.58 * u + 0.65 * crouch, 0.08, -0.06],
+      [BONE_SHIN_L]: [-1.15 * crouch - 0.3 * u, 0, 0],
+      [BONE_FOOT_L]: [0.45 * crouch, 0, 0],
+      [BONE_THIGH_R]: [0.22 * u + 0.48 * crouch, -0.08, 0.06],
+      [BONE_SHIN_R]: [-0.88 * crouch - 0.15 * u, 0, 0],
+      [BONE_FOOT_R]: [0.35 * crouch, 0, 0],
+    };
+  });
+
+  const getup_front = sampleClipFromEvaluator('getup_front', 0.95, 20, fullBones, true, (p) => {
+    const push = Math.min(1, p / 0.45);
+    const rise = Math.max(0, (p - 0.35) / 0.65);
+    const crouch = Math.sin(rise * Math.PI) * 0.8;
+    const u = Math.max(0, 1 - rise);
+    return {
+      hipsPos: [0, THREE.MathUtils.lerp(0.24, HIP_REST_Y, rise), -0.08 * u],
+      [BONE_HIPS]: [Math.PI * 0.46 * u + 0.22 * crouch, 0, 0],
+      [BONE_SPINE]: [-0.46 * push * u + 0.26 * crouch, 0, 0],
+      [BONE_CHEST]: [-0.36 * push * u + 0.22 * crouch, 0, 0],
+      [BONE_HEAD]: [-0.34 * u, 0, 0],
+      [BONE_UPPER_ARM_L]: [1.2 * u + 0.6 * crouch, 0, -0.25 * u - 0.1],
+      [BONE_UPPER_ARM_R]: [1.2 * u + 0.6 * crouch, 0, 0.25 * u + 0.1],
+      [BONE_FOREARM_L]: [0.45 * u + 0.4 * crouch, 0, 0],
+      [BONE_FOREARM_R]: [0.45 * u + 0.4 * crouch, 0, 0],
+      [BONE_THIGH_L]: [0.32 * u + 0.72 * crouch, 0.08, -0.06],
+      [BONE_SHIN_L]: [-1.25 * crouch - 0.2 * u, 0, 0],
+      [BONE_FOOT_L]: [0.5 * crouch, 0, 0],
+      [BONE_THIGH_R]: [0.16 * u + 0.5 * crouch, -0.08, 0.06],
+      [BONE_SHIN_R]: [-0.9 * crouch - 0.1 * u, 0, 0],
+      [BONE_FOOT_R]: [0.35 * crouch, 0, 0],
     };
   });
 
@@ -1165,9 +1419,24 @@ export function createSharedCharacterClips(): Record<SkeletalClipName, THREE.Ani
     fall_loop,
     land_recover,
     melee_jab,
+    melee_cross,
     melee_hook,
+    melee_uppercut,
+    melee_body,
+    melee_kick_l,
+    melee_kick_r,
     melee_bat,
+    melee_throw,
+    combat_block,
+    combat_dodge_l,
+    combat_dodge_r,
+    combat_dodge_back,
     hit_react,
+    hit_react_head,
+    hit_react_torso,
+    hit_react_heavy,
+    getup_back,
+    getup_front,
     death,
     aim_pistol,
     aim_smg,

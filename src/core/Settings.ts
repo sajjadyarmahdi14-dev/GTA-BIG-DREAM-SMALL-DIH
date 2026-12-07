@@ -1,4 +1,12 @@
-import type { BindableAction, GameSettings, KeybindMap, QualityTier, TimeOfDayMode, TouchControlsMode } from './Types.ts';
+import type {
+  BindableAction,
+  EffectsIntensity,
+  GameSettings,
+  KeybindMap,
+  QualityTier,
+  TimeOfDayMode,
+  TouchControlsMode,
+} from './Types.ts';
 
 const STORAGE_KEY = 'gta_bdsd_settings_v1';
 
@@ -13,6 +21,8 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   interact: 'KeyE',
   vehicle: 'KeyF',
   reload: 'KeyR',
+  kick: 'KeyQ',
+  dodge: 'KeyC',
   weaponWheel: 'Tab',
   map: 'KeyM',
   inventory: 'KeyI',
@@ -31,6 +41,8 @@ export const KEYBIND_LABELS: Array<{ action: BindableAction; label: string }> = 
   { action: 'interact', label: 'Interact / Enter / Talk' },
   { action: 'vehicle', label: 'Enter / Exit Vehicle' },
   { action: 'reload', label: 'Reload Weapon' },
+  { action: 'kick', label: 'Melee Kick' },
+  { action: 'dodge', label: 'Combat Dodge / Roll' },
   { action: 'weaponWheel', label: 'Weapon Selection Wheel' },
   { action: 'map', label: 'Open City Map' },
   { action: 'inventory', label: 'Open Backpack' },
@@ -66,6 +78,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   invertY: false,
   quality: detectDefaultQuality(),
+  effectsIntensity: 'normal',
   touchControls: 'auto',
   timeOfDay: 'auto',
   showPerfHud: false,
@@ -78,6 +91,10 @@ function clamp(val: number, min: number, max: number): number {
 
 function isValidQuality(val: unknown): val is QualityTier {
   return val === 'high' || val === 'medium' || val === 'low';
+}
+
+function isValidEffectsIntensity(val: unknown): val is EffectsIntensity {
+  return val === 'low' || val === 'normal' || val === 'high';
 }
 
 function isValidTouchMode(val: unknown): val is TouchControlsMode {
@@ -134,6 +151,9 @@ export class SettingsManager {
         quality: isValidQuality(parsed.quality)
           ? parsed.quality
           : DEFAULT_SETTINGS.quality,
+        effectsIntensity: isValidEffectsIntensity(parsed.effectsIntensity)
+          ? parsed.effectsIntensity
+          : DEFAULT_SETTINGS.effectsIntensity,
         touchControls: isValidTouchMode(parsed.touchControls)
           ? parsed.touchControls
           : DEFAULT_SETTINGS.touchControls,

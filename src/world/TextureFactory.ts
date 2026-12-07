@@ -59,6 +59,7 @@ export interface WorldTextures {
   woodCrate: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
+  crackedGlass: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -89,6 +90,7 @@ export class TextureFactory {
     const woodCrate = track(this.createCrateTexture(505));
     const concrete = track(this.createConcreteTexture(606));
     const bark = track(this.createBarkTexture(707));
+    const crackedGlass = track(this.createCrackedGlassTexture(808));
 
     return {
       asphalt,
@@ -110,6 +112,7 @@ export class TextureFactory {
       woodCrate,
       concrete,
       bark,
+      crackedGlass,
       dispose: () => {
         for (const t of all) t.dispose();
       },
@@ -731,6 +734,54 @@ export class TextureFactory {
       ctx.fillRect(sx, h - 18 - sh, 28, sh);
     }
     ctx.fillRect(0, h - 14, w, 14);
+
+    return finalizeTexture(canvas, 1, 1);
+  }
+
+  private static createCrackedGlassTexture(seed: number): THREE.CanvasTexture {
+    const size = 256;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const rand = mulberry32(seed);
+
+    ctx.fillStyle = 'rgba(130, 175, 200, 0.24)';
+    ctx.fillRect(0, 0, size, size);
+
+    const cx = size * (0.42 + rand() * 0.16);
+    const cy = size * (0.42 + rand() * 0.16);
+
+    ctx.strokeStyle = 'rgba(235, 248, 255, 0.92)';
+    ctx.lineWidth = 2.2;
+    const rays = 14;
+    for (let i = 0; i < rays; i++) {
+      const ang = (i / rays) * Math.PI * 2 + (rand() - 0.5) * 0.25;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      let px = cx;
+      let py = cy;
+      for (let s = 1; s <= 4; s++) {
+        const step = (size * 0.14) * s;
+        const j = (rand() - 0.5) * 14;
+        px = cx + Math.cos(ang) * step + Math.sin(ang) * j;
+        py = cy + Math.sin(ang) * step - Math.cos(ang) * j;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(210, 238, 255, 0.72)';
+    for (const r of [24, 52, 86, 118]) {
+      ctx.beginPath();
+      for (let i = 0; i <= 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const rr = r * (0.88 + rand() * 0.24);
+        const x = cx + Math.cos(a) * rr;
+        const y = cy + Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
 
     return finalizeTexture(canvas, 1, 1);
   }

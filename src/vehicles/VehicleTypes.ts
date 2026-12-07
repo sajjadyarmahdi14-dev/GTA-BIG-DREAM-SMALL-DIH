@@ -22,6 +22,7 @@ export interface VehicleHandlingSpec {
   cameraDistance: number;
   cameraHeight: number;
   massFactor: number;
+  collisionResilience: number;
 }
 
 export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
@@ -47,6 +48,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 6.4,
     cameraHeight: 1.85,
     massFactor: 1.0,
+    collisionResilience: 1.0,
   },
   sports: {
     kind: 'sports',
@@ -70,6 +72,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 6.2,
     cameraHeight: 1.7,
     massFactor: 0.9,
+    collisionResilience: 0.86,
   },
   suv: {
     kind: 'suv',
@@ -93,6 +96,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 7.1,
     cameraHeight: 2.15,
     massFactor: 1.35,
+    collisionResilience: 1.35,
   },
   pickup: {
     kind: 'pickup',
@@ -116,6 +120,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 7.2,
     cameraHeight: 2.05,
     massFactor: 1.28,
+    collisionResilience: 1.28,
   },
   taxi: {
     kind: 'taxi',
@@ -139,6 +144,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 6.4,
     cameraHeight: 1.85,
     massFactor: 1.02,
+    collisionResilience: 1.02,
   },
   truck: {
     kind: 'truck',
@@ -162,6 +168,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleHandlingSpec> = {
     cameraDistance: 8.6,
     cameraHeight: 2.65,
     massFactor: 2.15,
+    collisionResilience: 1.9,
   },
 };
 
@@ -191,4 +198,6 @@ export interface DrivingTelemetry {
   boosting: boolean;
   boostFuel: number;
   gearLabel: string;
+  healthPct: number;
+  wrecked: boolean;
 }

@@ -185,28 +185,21 @@ export class HUD {
   private refreshControlsBanner(): void {
     if (this.lastDrivingMode) {
       this.controlsBanner.innerHTML =
-        `<span><b>W/S</b> Gas / Brake</span><span class="sep">•</span>` +
-        `<span><b>A/D</b> Steer</span><span class="sep">•</span>` +
-        `<span><b>Space</b> Handbrake</span><span class="sep">•</span>` +
+        `<span><b>W/S</b> Drive</span><span class="sep">•</span>` +
+        `<span><b>Space</b> Drift</span><span class="sep">•</span>` +
         `<span><b>Shift</b> Boost</span><span class="sep">•</span>` +
-        `<span><b>F</b> Exit</span><span class="sep">•</span>` +
-        `<span><b>Esc</b> Pause</span>`;
+        `<span><b>F</b> Exit</span>`;
     } else {
-      const lookHint = this.pointerLocked
-        ? 'Mouse Locked'
-        : 'Click viewport to lock mouse (or drag to look)';
+      const lookHint = this.pointerLocked ? 'Locked' : 'Drag Look';
       this.controlsBanner.innerHTML =
         `<span>${lookHint}</span><span class="sep">•</span>` +
         `<span><b>WASD</b> Move</span><span class="sep">•</span>` +
-        `<span><b>RMB</b> Aim</span><span class="sep">•</span>` +
-        `<span><b>LMB</b> Fire/Hit</span><span class="sep">•</span>` +
-        `<span><b>R</b> Reload</span><span class="sep">•</span>` +
-        `<span><b>Tab</b> Wpn</span><span class="sep">•</span>` +
-        `<span><b>M</b> Map</span><span class="sep">•</span>` +
-        `<span><b>E</b> Interact</span><span class="sep">•</span>` +
-        `<span><b>F</b> Car</span><span class="sep">•</span>` +
-        `<span><b>H</b> Fullscr</span><span class="sep">•</span>` +
-        `<span><b>Esc</b> Pause</span>`;
+        `<span><b>LMB</b> Hit/Fire</span><span class="sep">•</span>` +
+        `<span><b>Q</b> Kick</span><span class="sep">•</span>` +
+        `<span><b>C</b> Dodge</span><span class="sep">•</span>` +
+        `<span><b>RMB</b> Block/Aim</span><span class="sep">•</span>` +
+        `<span><b>1-5</b> Gear</span><span class="sep">•</span>` +
+        `<span><b>E/F</b> Use</span>`;
     }
   }
 
@@ -249,14 +242,14 @@ export class HUD {
   public setMutedState(muted: boolean): void {
     if (muted === this.lastMutedState && this.muteBtn.textContent) return;
     this.lastMutedState = muted;
-    this.muteBtn.textContent = muted ? 'MUTED' : 'AUDIO ON';
+    this.muteBtn.textContent = muted ? 'MUTE' : 'SFX';
     this.muteBtn.classList.toggle('is-muted', muted);
   }
 
   public setFullscreenState(active: boolean, supported: boolean): void {
     if (this.lastFsActive === active) return;
     this.lastFsActive = active;
-    this.fullscreenBtn.textContent = active ? 'EXIT FS (H)' : supported ? 'FULLSCREEN' : 'VIEW FIT';
+    this.fullscreenBtn.textContent = active ? 'EXIT FS' : supported ? 'FS' : 'FIT';
     this.fullscreenBtn.classList.toggle('is-fs-active', active);
   }
 

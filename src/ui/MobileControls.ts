@@ -12,7 +12,10 @@ export class MobileControls {
   private btnTalk: HTMLButtonElement;
   private btnAim: HTMLButtonElement;
   private btnReload: HTMLButtonElement;
+  private btnKick: HTMLButtonElement;
+  private btnDodge: HTMLButtonElement;
   private btnHit: HTMLButtonElement;
+  private lastWeaponCategory: 'melee' | 'handgun' | 'smg' | 'explosive' = 'melee';
   private btnSprint: HTMLButtonElement;
   private btnJump: HTMLButtonElement;
   private btnSteerLeft: HTMLButtonElement;
@@ -64,6 +67,8 @@ export class MobileControls {
     this.btnTalk = this.requireEl('btn-touch-talk') as HTMLButtonElement;
     this.btnAim = this.requireEl('btn-touch-aim') as HTMLButtonElement;
     this.btnReload = this.requireEl('btn-touch-reload') as HTMLButtonElement;
+    this.btnKick = this.requireEl('btn-touch-kick') as HTMLButtonElement;
+    this.btnDodge = this.requireEl('btn-touch-dodge') as HTMLButtonElement;
     this.btnHit = this.requireEl('btn-touch-hit') as HTMLButtonElement;
     this.btnSprint = this.requireEl('btn-touch-sprint') as HTMLButtonElement;
     this.btnJump = this.requireEl('btn-touch-jump') as HTMLButtonElement;
@@ -135,6 +140,15 @@ export class MobileControls {
     } else if (this.active) {
       this.root.classList.remove('hidden');
     }
+  }
+
+  public setWeaponCategory(category: 'melee' | 'handgun' | 'smg' | 'explosive'): void {
+    if (this.lastWeaponCategory === category) return;
+    this.lastWeaponCategory = category;
+    const isGun = category === 'handgun' || category === 'smg';
+    this.btnHit.textContent = isGun ? 'FIRE' : category === 'explosive' ? 'TOSS' : 'HIT';
+    this.btnAim.textContent = isGun ? 'AIM' : 'BLK';
+    this.btnReload.classList.toggle('hidden', !isGun);
   }
 
   public setCanEnterVehicle(canEnter: boolean): void {
@@ -314,6 +328,20 @@ export class MobileControls {
       this.input.queueReload();
     });
 
+    this.btnKick.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueKick();
+    });
+
+    this.btnDodge.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.notifyUserGesture();
+      this.input.queueDodge();
+    });
+
     this.bindHoldButton(this.btnAim, (held) => {
       this.aimHeld = held;
       this.syncTouchAxes();
@@ -414,6 +442,9 @@ export class MobileControls {
       boost: this.boostHeld,
       aiming: this.aimHeld,
       firing: this.fireHeld,
+      blocking:
+        this.aimHeld &&
+        (this.lastWeaponCategory === 'melee' || this.lastWeaponCategory === 'explosive'),
     });
   }
 

@@ -286,8 +286,9 @@ export class TrafficManager {
       const agent = this.agents[i];
       const v = agent.vehicle;
 
-      // Release from traffic AI permanently if player hijacks it
-      if (v.occupied) {
+      // Release from traffic AI permanently if player hijacks it or it's wrecked
+      if (v.occupied || v.wrecked) {
+        if (v.wrecked) v.isTraffic = false;
         this.agents.splice(i, 1);
         continue;
       }
@@ -398,15 +399,17 @@ export class TrafficManager {
         dt,
         this.physics,
         exclude,
-        (hitHandle, pushX, pushZ, impact) => {
+        this.vehicleManager.getPhysicsContext(v, (hitHandle, pushX, pushZ, impact) => {
           if (!playerInVehicle && hitHandle === playerColliderHandle && impact > 1.8) {
             bumpedThisStep = true;
             const knockScale = Math.min(11.5, impact * 0.88);
             const pushVx = pushX * knockScale + v.velX * 0.42;
             const pushVz = pushZ * knockScale + v.velZ * 0.42;
             onBumpPlayer?.(pushVx, pushVz, impact, pushX * 0.16, pushZ * 0.16);
+            return true;
           }
-        },
+          return false;
+        }),
       );
 
       // Post-sweep OBB overlap guard so fast turning/braking traffic cars never clip inside an on-foot player

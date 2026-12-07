@@ -28,6 +28,7 @@ export class PlayerCharacter {
   private prevHalfCycle = -1;
   private aimingWeapon: 'pistol' | 'smg' | null = null;
   private isAiming = false;
+  private blocking = false;
   private reloadTimer = 0;
   private meleeStep = 0;
   private leanZ = 0;
@@ -59,26 +60,57 @@ export class PlayerCharacter {
   }
 
   public triggerPunch(weaponKind: 'fists' | 'bat' = 'fists'): void {
-    if (this.deadState) return;
     if (weaponKind === 'bat') {
-      this.rig.triggerAction('melee_bat', { blendIn: 0.05, blendOut: 0.14, timeScale: 1.08 });
+      this.triggerMeleeAttack('bat');
       return;
     }
     this.meleeStep = (this.meleeStep + 1) % 2;
-    const clip: SkeletalClipName = this.meleeStep === 0 ? 'melee_jab' : 'melee_hook';
-    this.rig.triggerAction(clip, { blendIn: 0.04, blendOut: 0.12, timeScale: 1.05 });
+    this.triggerMeleeAttack(this.meleeStep === 0 ? 'jab' : 'hook');
   }
 
-  public triggerHitReact(): void {
+  public triggerMeleeAttack(
+    kind: 'jab' | 'cross' | 'hook' | 'uppercut' | 'body' | 'kick_l' | 'kick_r' | 'bat' | 'throw',
+  ): void {
+    if (this.deadState) return;
+    const clipMap: Record<typeof kind, SkeletalClipName> = {
+      jab: 'melee_jab',
+      cross: 'melee_cross',
+      hook: 'melee_hook',
+      uppercut: 'melee_uppercut',
+      body: 'melee_body',
+      kick_l: 'melee_kick_l',
+      kick_r: 'melee_kick_r',
+      bat: 'melee_bat',
+      throw: 'melee_throw',
+    };
+    const scale = kind === 'jab' ? 1.12 : kind === 'kick_l' || kind === 'kick_r' ? 1.06 : 1.04;
+    this.rig.triggerAction(clipMap[kind], { blendIn: 0.04, blendOut: 0.14, timeScale: scale });
+  }
+
+  public triggerDodge(dir: 'left' | 'right' | 'back'): void {
+    if (this.deadState) return;
+    const clip: SkeletalClipName =
+      dir === 'left' ? 'combat_dodge_l' : dir === 'right' ? 'combat_dodge_r' : 'combat_dodge_back';
+    this.rig.triggerAction(clip, { blendIn: 0.03, blendOut: 0.12, timeScale: 1.06 });
+  }
+
+  public setBlockState(blocking: boolean): void {
+    this.blocking = blocking;
+  }
+
+  public triggerHitReact(zone: 'head' | 'torso' | 'heavy' = 'torso'): void {
     if (this.deadState) return;
     this.rig.setExpression('surprised');
-    this.rig.triggerAction('hit_react', { blendIn: 0.04, blendOut: 0.14, timeScale: 1.05 });
+    const clip: SkeletalClipName =
+      zone === 'head' ? 'hit_react_head' : zone === 'heavy' ? 'hit_react_heavy' : 'hit_react_torso';
+    this.rig.triggerAction(clip, { blendIn: 0.04, blendOut: 0.14, timeScale: 1.02 });
   }
 
   public triggerDeath(): void {
     this.deadState = true;
     this.activityAnim = 'none';
     this.isAiming = false;
+    this.blocking = false;
     this.rig.setUpperBodyLayer(null, 0, 0.06);
     this.rig.setExpression('surprised');
     this.rig.playLocomotion('death', 0.1, 1.0);
@@ -86,6 +118,7 @@ export class PlayerCharacter {
 
   public triggerRevive(): void {
     this.deadState = false;
+    this.blocking = false;
     this.landTimer = 0;
     this.jumpTriggerTimer = 0;
     this.reloadTimer = 0;
@@ -167,8 +200,10 @@ export class PlayerCharacter {
       return false;
     }
 
-    // Upper-body Aim Layer (pistol/SMG hip-aim/ADS seamlessly layered atop lower-body walk/strafe!)
-    if (
+    // Upper-body Guard / Aim Layer seamlessly layered atop lower-body locomotion
+    if (this.blocking && this.reloadTimer <= 0 && state !== 'SPRINT' && state !== 'FALL' && state !== 'JUMP') {
+      this.rig.setUpperBodyLayer('combat_block', 1.0, 0.08);
+    } else if (
       this.aimingWeapon &&
       this.isAiming &&
       this.reloadTimer <= 0 &&

@@ -5,7 +5,13 @@ import {
   KEYBIND_LABELS,
   type SettingsManager,
 } from '../core/Settings.ts';
-import type { BindableAction, QualityTier, TimeOfDayMode, TouchControlsMode } from '../core/Types.ts';
+import type {
+  BindableAction,
+  EffectsIntensity,
+  QualityTier,
+  TimeOfDayMode,
+  TouchControlsMode,
+} from '../core/Types.ts';
 
 type PauseTab = 'settings' | 'controls' | 'story';
 
@@ -18,6 +24,7 @@ export class PauseMenu {
   private mutedInput: HTMLInputElement;
   private invertYInput: HTMLInputElement;
   private qualitySelect: HTMLSelectElement;
+  private effectsSelect: HTMLSelectElement;
   private touchSelect: HTMLSelectElement;
   private timeSelect: HTMLSelectElement;
   private perfHudInput: HTMLInputElement;
@@ -77,6 +84,7 @@ export class PauseMenu {
     this.mutedInput = this.requireEl('setting-muted') as HTMLInputElement;
     this.invertYInput = this.requireEl('setting-invert-y') as HTMLInputElement;
     this.qualitySelect = this.requireEl('setting-quality') as HTMLSelectElement;
+    this.effectsSelect = this.requireEl('setting-effects-intensity') as HTMLSelectElement;
     this.touchSelect = this.requireEl('setting-touch') as HTMLSelectElement;
     this.timeSelect = this.requireEl('setting-time-of-day') as HTMLSelectElement;
     this.perfHudInput = this.requireEl('setting-perf-hud') as HTMLInputElement;
@@ -134,6 +142,11 @@ export class PauseMenu {
     this.qualitySelect.addEventListener('change', () => {
       callbacks.onInteractionSound?.();
       this.settings.update({ quality: this.qualitySelect.value as QualityTier });
+    });
+
+    this.effectsSelect.addEventListener('change', () => {
+      callbacks.onInteractionSound?.();
+      this.settings.update({ effectsIntensity: this.effectsSelect.value as EffectsIntensity });
     });
 
     this.touchSelect.addEventListener('change', () => {
@@ -290,6 +303,7 @@ export class PauseMenu {
     this.mutedInput.checked = s.muted;
     this.invertYInput.checked = s.invertY;
     this.qualitySelect.value = s.quality;
+    this.effectsSelect.value = s.effectsIntensity;
     this.touchSelect.value = s.touchControls;
     this.timeSelect.value = s.timeOfDay;
     this.perfHudInput.checked = s.showPerfHud;

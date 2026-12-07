@@ -4,6 +4,8 @@ import type { SurfaceType, WorldBlueprint } from '../core/Types.ts';
 import { batchGroupMeshes } from './GeometryBatcher.ts';
 import type { WorldTextures } from './TextureFactory.ts';
 import type { NightEmissiveTargets } from './TimeOfDaySystem.ts';
+import type { DestructibleWorld } from './DestructibleWorld.ts';
+import type { TreePhysicsSystem } from './TreePhysicsSystem.ts';
 import { ENTERABLE_BUILDINGS } from '../interiors/InteriorCatalog.ts';
 import type { BuildingEntranceDef } from '../interiors/InteriorTypes.ts';
 import {
@@ -31,6 +33,9 @@ export class CityBuilder {
   private scene: THREE.Scene;
   private physics: PhysicsWorld;
   private textures: WorldTextures;
+  private destructibles: DestructibleWorld;
+  private treePhysics: TreePhysicsSystem;
+  private propSeq = 0;
   private blueprint: WorldBlueprint;
   private rootGroup = new THREE.Group();
 
@@ -46,9 +51,6 @@ export class CityBuilder {
   private concreteMat: THREE.MeshStandardMaterial;
   private darkMetalMat: THREE.MeshStandardMaterial;
   private crateMat: THREE.MeshStandardMaterial;
-  private barkMat: THREE.MeshStandardMaterial;
-  private foliageMatA: THREE.MeshStandardMaterial;
-  private foliageMatB: THREE.MeshStandardMaterial;
   private lampGlowMat: THREE.MeshStandardMaterial;
   private lampPoolMat: THREE.MeshBasicMaterial;
   private lampPoolTex: THREE.CanvasTexture;
@@ -60,10 +62,18 @@ export class CityBuilder {
   private signalGreenMat: THREE.MeshStandardMaterial;
   private waterMat: THREE.MeshStandardMaterial;
 
-  constructor(scene: THREE.Scene, physics: PhysicsWorld, textures: WorldTextures) {
+  constructor(
+    scene: THREE.Scene,
+    physics: PhysicsWorld,
+    textures: WorldTextures,
+    destructibles: DestructibleWorld,
+    treePhysics: TreePhysicsSystem,
+  ) {
     this.scene = scene;
     this.physics = physics;
     this.textures = textures;
+    this.destructibles = destructibles;
+    this.treePhysics = treePhysics;
     this.blueprint = createInitialBlueprint();
 
     this.facadeMaterials = {
@@ -124,15 +134,6 @@ export class CityBuilder {
     );
     this.crateMat = this.trackMat(
       new THREE.MeshStandardMaterial({ map: textures.woodCrate, roughness: 0.85 }),
-    );
-    this.barkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: textures.bark, roughness: 0.92 }),
-    );
-    this.foliageMatA = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x3b6b33, roughness: 0.88 }),
-    );
-    this.foliageMatB = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x4b7d39, roughness: 0.86 }),
     );
     this.lampGlowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -233,6 +234,7 @@ export class CityBuilder {
         this.facadeMaterials.brick,
         this.facadeMaterials.glass,
         this.storeGlassMat,
+        this.destructibles.getGlassMaterials().intact,
       ],
       lampGlowMat: this.lampGlowMat,
       lampPoolMat: this.lampPoolMat,
@@ -317,6 +319,11 @@ export class CityBuilder {
       placeCrateCluster: (x, z, gy) => this.placeCrateCluster(x, z, gy),
       placeDumpster: (x, z, gy) => this.placeDumpster(x, z, gy),
       placeTrashBin: (x, z, gy) => this.placeTrashBin(x, z, gy),
+      placeFence: (x, z, gy, w, h, d, col) =>
+        this.destructibles.addFenceSegment(`fence-${++this.propSeq}`, x, gy, z, w, h, d, col),
+      placeFuelBarrel: (x, z, gy) =>
+        this.destructibles.addFuelBarrel(`barrel-${++this.propSeq}`, x, gy, z),
+      placeRoadSign: (x, z, gy, yaw, col) => this.placeRoadSign(x, z, gy, yaw, col),
       materials: {
         sidewalk: this.sidewalkMat,
         grass: this.grassMat,
@@ -709,6 +716,10 @@ export class CityBuilder {
     this.placeBench(0, -11.5, 0, SIDEWALK_TOP_Y);
     this.placeBench(-11.5, 0, Math.PI / 2, SIDEWALK_TOP_Y);
     this.placeBench(11.5, 0, -Math.PI / 2, SIDEWALK_TOP_Y);
+    this.placeTrashBin(-7.8, 12.0, SIDEWALK_TOP_Y);
+    this.placeTrashBin(7.8, 12.0, SIDEWALK_TOP_Y);
+    this.destructibles.addFenceSegment('park-rail-sw', -15, SIDEWALK_TOP_Y, 21.2, 8.4, 0.9, 0.24, 0xc8a472);
+    this.destructibles.addFenceSegment('park-rail-se', 15, SIDEWALK_TOP_Y, 21.2, 8.4, 0.9, 0.24, 0xc8a472);
 
     for (const bx of [-7.5, 7.5]) {
       for (const bz of [-7.5, 7.5]) {
@@ -787,6 +798,7 @@ export class CityBuilder {
       this.buildStructuredBuilding({ x: bx + 6, z: bz - 13, w: 24, d: 11, h: 8.5, facade: 'stucco', roofColor: 0x7c5a44, hasParapet: true });
       this.placeBillboard(bx + 15, bz + 15, SIDEWALK_TOP_Y, -Math.PI * 0.25);
       this.placeBench(bx + 16, bz + 2, -Math.PI / 2, SIDEWALK_TOP_Y);
+      this.destructibles.addFenceSegment('motel-yard-fence', bx + 18.8, SIDEWALK_TOP_Y, bz + 12, 0.26, 1.0, 8.4, 0xd8d0be);
       this.placeTree(bx - 19, bz + 20, SIDEWALK_TOP_Y, 1.0);
       this.blueprint.npcAnchors.push({ x: bx + 18, y: SIDEWALK_TOP_Y, z: bz - 2, district: 'residential', behavior: 'walk' });
       return;
@@ -811,6 +823,8 @@ export class CityBuilder {
       this.addStaticBoxVisualAndCollider('loading-dock', bx - 4, SIDEWALK_TOP_Y, bz + 10, 24, 1.0, 6, this.concreteMat, 'PLAZA', true);
       this.addStaticBoxVisualAndCollider('loading-dock-step', bx + 10.5, SIDEWALK_TOP_Y, bz + 10, 5, 0.5, 4, this.concreteMat, 'PLAZA', true);
       this.placeCrateCluster(bx - 10, bz + 16, SIDEWALK_TOP_Y);
+      this.destructibles.addFuelBarrel('dock-barrel-1', bx - 7.5, SIDEWALK_TOP_Y, bz + 16.5);
+      this.destructibles.addFuelBarrel('dock-barrel-2', bx + 14.5, SIDEWALK_TOP_Y, bz - 9.2);
       this.placeDumpster(bx + 15, bz - 12, SIDEWALK_TOP_Y);
       this.blueprint.npcAnchors.push({ x: bx + 18, y: SIDEWALK_TOP_Y, z: bz + 16, district: 'industrial', behavior: 'worker_idle' });
       return;
@@ -839,7 +853,6 @@ export class CityBuilder {
   private buildPreservedDrivingHub(bx: number, bz: number): void {
     if (bx === 128 && bz === 128) {
       const canopyMat = this.getTintMat(0xe38f29, 0.45);
-      const pumpMat = this.getTintMat(0xd93829, 0.5);
       this.addStaticBoxVisualAndCollider('gas-pad', 128, 0, 128, 48, SIDEWALK_TOP_Y, 48, this.asphaltMat, 'ASPHALT');
       this.blueprint.miniMapRects.push({ x: 128, z: 128, width: 48, depth: 48, kind: 'commercial' });
       this.buildStructuredBuilding({ x: 140, z: 114, w: 18, d: 14, h: 5.5, facade: 'stucco', roofColor: 0x5c4f45, hasParapet: true, awningColor: 0xd95826 });
@@ -849,8 +862,10 @@ export class CityBuilder {
       this.rootGroup.add(canopyRoof);
       for (const pz of [122, 134]) {
         this.addStaticBoxVisualAndCollider(`gas-pillar-${pz}`, 120, SIDEWALK_TOP_Y, pz, 0.55, 4.1, 0.55, this.concreteMat, 'PROP', true);
-        this.addStaticBoxVisualAndCollider(`gas-pump-${pz}`, 120, SIDEWALK_TOP_Y, pz + 1.4, 1.1, 1.55, 0.85, pumpMat, 'PROP', true);
+        this.destructibles.addGasPump(`gas-pump-${pz}`, 120, SIDEWALK_TOP_Y, pz + 1.4);
       }
+      this.destructibles.addFuelBarrel('gas-barrel-1', 124.2, SIDEWALK_TOP_Y, 122);
+      this.destructibles.addFuelBarrel('gas-barrel-2', 124.2, SIDEWALK_TOP_Y, 134);
       this.blueprint.npcAnchors.push({ x: 132, y: SIDEWALK_TOP_Y, z: 138, district: 'commercial', behavior: 'stand_chat' });
       return;
     }
@@ -926,50 +941,15 @@ export class CityBuilder {
   }
 
   private placeRoadSign(x: number, z: number, groundY: number, yaw: number, signColor: number): void {
-    const group = new THREE.Group();
-    group.position.set(x, groundY, z);
-    group.rotation.y = yaw;
-
-    const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 6)), this.darkMetalMat);
-    post.position.y = 1.35;
-    group.add(post);
-
-    const panel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.6, 0.75, 0.1)), this.getTintMat(signColor, 0.5));
-    panel.position.y = 2.6;
-    group.add(panel);
-
-    this.rootGroup.add(group);
+    this.destructibles.addRoadSign(`sign-${++this.propSeq}`, x, groundY, z, yaw, signColor);
   }
 
   private placeTrashBin(x: number, z: number, groundY: number): void {
-    const bin = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.32, 0.28, 0.85, 8)),
-      this.getTintMat(0x284e3d, 0.75),
-    );
-    bin.position.set(x, groundY + 0.42, z);
-    this.rootGroup.add(bin);
+    this.destructibles.addTrashBin(`bin-${++this.propSeq}`, x, groundY, z);
   }
 
   private placeFireHydrant(x: number, z: number, groundY: number): void {
-    const hydrantMat = this.getTintMat(0xc92c24, 0.45);
-    const body = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.72, 8)), hydrantMat);
-    body.position.set(x, groundY + 0.36, z);
-    body.castShadow = true;
-    this.rootGroup.add(body);
-
-    const cap = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.1, 0.18, 0.16, 8)), this.darkMetalMat);
-    cap.position.set(x, groundY + 0.78, z);
-    this.rootGroup.add(cap);
-
-    this.physics.addStaticCylinder({
-      id: `hydrant-${x}-${z}`,
-      centerX: x,
-      centerY: groundY + 0.4,
-      centerZ: z,
-      radius: 0.24,
-      halfHeight: 0.4,
-      surface: 'PROP',
-    });
+    this.destructibles.addFireHydrant(`hydrant-${++this.propSeq}`, x, groundY, z);
   }
 
   private placeBusShelter(x: number, z: number, yaw: number, groundY: number): void {
@@ -977,17 +957,10 @@ export class CityBuilder {
     group.position.set(x, groundY, z);
     group.rotation.y = yaw;
 
-    const glassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x5c89a6, roughness: 0.2, transparent: true, opacity: 0.55 }),
-    );
     const roof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 0.15, 1.5)), this.darkMetalMat);
     roof.position.set(0, 2.35, 0);
     roof.castShadow = true;
     group.add(roof);
-
-    const back = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.6, 2.2, 0.08)), glassMat);
-    back.position.set(0, 1.2, -0.58);
-    group.add(back);
 
     for (const px of [-1.7, 1.7]) {
       const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.1, 2.35, 0.1)), this.darkMetalMat);
@@ -996,15 +969,23 @@ export class CityBuilder {
     }
 
     this.rootGroup.add(group);
-    this.physics.addStaticBox({
-      id: `shelter-${x}-${z}`,
-      centerX: x,
-      centerY: groundY + 1.2,
-      centerZ: z,
-      halfX: 1.9,
-      halfY: 1.2,
-      halfZ: 0.65,
-      surface: 'PROP',
+    // Breakable back glass panel in world space!
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const gx = x + -0.58 * sinY;
+    const gz = z + -0.58 * cosY;
+    const rot90 = Math.abs(sinY) > 0.7;
+    this.destructibles.addGlassWindow({
+      id: `shelter-glass-${++this.propSeq}`,
+      x: gx,
+      yBottom: groundY + 0.12,
+      z: gz,
+      w: rot90 ? 0.12 : 3.5,
+      h: 2.15,
+      d: rot90 ? 3.5 : 0.12,
+      maxHp: 32,
+      includeRecessBacking: false,
+      standAloneShelter: true,
     });
   }
 
@@ -1164,30 +1145,46 @@ export class CityBuilder {
               true,
             );
           } else {
-            this.addVisualBoxOnly(bx, baseY + 0.58, bz, frameW, 1.98, frameD, this.darkMetalMat, false, true);
-            this.addVisualBoxOnly(
-              bx + (axis === 'z' ? sign * 0.02 : 0),
-              baseY + 0.66,
-              bz + (axis === 'x' ? sign * 0.02 : 0),
-              bw,
-              1.8,
-              bd,
-              this.storeGlassMat,
-              false,
-              false,
-            );
-            // Architectural upper transom mullion bar across shopfront display glass
-            this.addVisualBoxOnly(
-              bx + (axis === 'z' ? sign * 0.032 : 0),
-              baseY + 2.02,
-              bz + (axis === 'x' ? sign * 0.032 : 0),
-              axis === 'x' ? paneW + 0.04 : 0.13,
-              0.09,
-              axis === 'z' ? paneW + 0.04 : 0.13,
-              this.darkMetalMat,
-              false,
-              true,
-            );
+            const makeDestructibleGlass =
+              Math.abs(spec.x) <= 215 && Math.abs(spec.z) <= 215 && (i === 0 || i === bayCount - 1);
+            if (makeDestructibleGlass) {
+              this.destructibles.addGlassWindow({
+                id: `bldg-win-${++this.propSeq}`,
+                x: bx + (axis === 'z' ? sign * 0.06 : 0),
+                yBottom: baseY + 0.62,
+                z: bz + (axis === 'x' ? sign * 0.06 : 0),
+                w: bw,
+                h: 1.88,
+                d: bd,
+                maxHp: 35,
+                includeRecessBacking: true,
+              });
+            } else {
+              this.addVisualBoxOnly(bx, baseY + 0.58, bz, frameW, 1.98, frameD, this.darkMetalMat, false, true);
+              this.addVisualBoxOnly(
+                bx + (axis === 'z' ? sign * 0.02 : 0),
+                baseY + 0.66,
+                bz + (axis === 'x' ? sign * 0.02 : 0),
+                bw,
+                1.8,
+                bd,
+                this.storeGlassMat,
+                false,
+                false,
+              );
+              // Architectural upper transom mullion bar across shopfront display glass
+              this.addVisualBoxOnly(
+                bx + (axis === 'z' ? sign * 0.032 : 0),
+                baseY + 2.02,
+                bz + (axis === 'x' ? sign * 0.032 : 0),
+                axis === 'x' ? paneW + 0.04 : 0.13,
+                0.09,
+                axis === 'z' ? paneW + 0.04 : 0.13,
+                this.darkMetalMat,
+                false,
+                true,
+              );
+            }
           }
         }
         // Separating vertical stone/masonry pilasters
@@ -1336,62 +1333,13 @@ export class CityBuilder {
   }
 
   private placeTree(x: number, z: number, groundY: number, scale = 1.0, withCollider = true): void {
-    const trunkH = 3.2 * scale;
-    const trunkR = 0.28 * scale;
-
-    // Concrete curb planter bed + soil mulch base around tree trunk
+    // Concrete curb planter bed + soil mulch base around tree trunk stays static
     const planterRimMat = this.getTintMat(0x8c877c, 0.88);
     const mulchMat = this.getTintMat(0x3a2c20, 0.96);
     this.addVisualBoxOnly(x, groundY, z, 1.55 * scale, 0.11, 1.55 * scale, planterRimMat, false, true);
     this.addVisualBoxOnly(x, groundY + 0.05, z, 1.28 * scale, 0.08, 1.28 * scale, mulchMat, false, true);
 
-    const trunk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.68, trunkR * 1.12, trunkH, 7)), this.barkMat);
-    trunk.position.set(x, groundY + trunkH / 2, z);
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
-    this.rootGroup.add(trunk);
-
-    // Sculpted split upper limbs anchoring a lush multi-cluster organic canopy
-    for (const [bx, bz, rx, rz] of [
-      [-0.45, 0.25, 0.28, 0.44],
-      [0.48, -0.32, -0.24, -0.42],
-    ]) {
-      const limb = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(trunkR * 0.34, trunkR * 0.56, 1.45 * scale, 6)), this.barkMat);
-      limb.position.set(x + bx * scale, groundY + trunkH * 0.88, z + bz * scale);
-      limb.rotation.set(rx, 0, rz);
-      limb.castShadow = true;
-      this.rootGroup.add(limb);
-    }
-
-    const clusters: Array<[number, number, number, number, boolean]> = [
-      [0, trunkH + 1.05 * scale, 0, 1.75 * scale, true],
-      [-0.95 * scale, trunkH + 0.72 * scale, 0.55 * scale, 1.25 * scale, false],
-      [0.92 * scale, trunkH + 0.85 * scale, -0.45 * scale, 1.3 * scale, false],
-      [-0.32 * scale, trunkH + 1.78 * scale, -0.58 * scale, 1.28 * scale, true],
-      [0.48 * scale, trunkH + 1.9 * scale, 0.36 * scale, 1.15 * scale, false],
-    ];
-    for (const [cx, cy, cz, radius, useA] of clusters) {
-      const canopy = new THREE.Mesh(
-        this.trackGeo(new THREE.IcosahedronGeometry(radius, 1)),
-        useA ? this.foliageMatA : this.foliageMatB,
-      );
-      canopy.position.set(x + cx, groundY + cy, z + cz);
-      canopy.castShadow = useA;
-      canopy.receiveShadow = true;
-      this.rootGroup.add(canopy);
-    }
-
-    if (withCollider) {
-      this.physics.addStaticCylinder({
-        id: `tree-${x}-${z}`,
-        centerX: x,
-        centerY: groundY + trunkH / 2,
-        centerZ: z,
-        radius: trunkR * 1.25,
-        halfHeight: trunkH / 2,
-        surface: 'PROP',
-      });
-    }
+    this.treePhysics.addTree(`tree-${++this.propSeq}-${Math.round(x)}-${Math.round(z)}`, x, z, groundY, scale, withCollider);
   }
 
   private placeStreetLight(x: number, z: number, yaw: number): void {
@@ -1439,26 +1387,8 @@ export class CityBuilder {
     });
   }
 
-  private placeBench(x: number, z: number, yaw: number, groundY: number, withCollider = true): void {
-    const benchGroup = new THREE.Group();
-    benchGroup.position.set(x, groundY, z);
-    benchGroup.rotation.y = yaw;
-
-    const seat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.14, 0.65)), this.crateMat);
-    seat.position.set(0, 0.48, 0);
-    benchGroup.add(seat);
-
-    const back = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.55, 0.12)), this.crateMat);
-    back.position.set(0, 0.82, -0.26);
-    benchGroup.add(back);
-
-    for (const lx of [-0.9, 0.9]) {
-      const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.48, 0.58)), this.darkMetalMat);
-      leg.position.set(lx, 0.24, 0);
-      benchGroup.add(leg);
-    }
-
-    this.rootGroup.add(benchGroup);
+  private placeBench(x: number, z: number, yaw: number, groundY: number, _withCollider = true): void {
+    this.destructibles.addBench(`bench-${++this.propSeq}`, x, groundY, z, yaw);
     this.blueprint.benchAnchors.push({
       id: `bench-${x}-${z}`,
       x,
@@ -1466,35 +1396,12 @@ export class CityBuilder {
       z,
       yaw,
     });
-    if (withCollider && Math.hypot(x, z) < 110) {
-      const isRotated = Math.abs(Math.sin(yaw)) > 0.7;
-      this.physics.addStaticBox({
-        id: `bench-${x}-${z}`,
-        centerX: x,
-        centerY: groundY + 0.45,
-        centerZ: z,
-        halfX: isRotated ? 0.4 : 1.15,
-        halfY: 0.45,
-        halfZ: isRotated ? 1.15 : 0.4,
-        surface: 'PROP',
-      });
-    }
   }
 
   private placeCrateCluster(x: number, z: number, groundY: number): void {
-    this.addVisualBoxOnly(x - 0.8, groundY, z, 1.3, 1.2, 1.3, this.crateMat, true);
-    this.addVisualBoxOnly(x + 0.65, groundY, z + 0.2, 1.1, 0.95, 1.1, this.crateMat, true);
-    this.addVisualBoxOnly(x - 0.65, groundY + 1.2, z, 1.0, 0.95, 1.0, this.crateMat, true);
-    this.physics.addStaticBox({
-      id: `crate-cluster-${x}-${z}`,
-      centerX: x - 0.1,
-      centerY: groundY + 1.05,
-      centerZ: z + 0.05,
-      halfX: 1.35,
-      halfY: 1.05,
-      halfZ: 0.75,
-      surface: 'PROP',
-    });
+    this.destructibles.addCrate(`crate-${++this.propSeq}`, x - 0.8, groundY, z, 1.25);
+    this.destructibles.addCrate(`crate-${++this.propSeq}`, x + 0.65, groundY, z + 0.2, 1.0);
+    this.destructibles.addCrate(`crate-${++this.propSeq}`, x - 0.65, groundY + 1.25, z, 0.95);
   }
 
   private placeDumpster(x: number, z: number, groundY: number): void {
@@ -1549,15 +1456,6 @@ export class CityBuilder {
         metalness: 0.35,
       }),
     );
-    const displayGlowMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x20303e,
-        emissive: b.signColor,
-        emissiveIntensity: 0.28,
-        roughness: 0.18,
-        metalness: 0.4,
-      }),
-    );
 
     // Solid opaque architectural storefront surround backing so stretched building windows never bleed behind shop doors/windows
     const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 3.65, 0.26)), interiorBackMat);
@@ -1578,19 +1476,23 @@ export class CityBuilder {
       group.add(pier);
     }
 
-    // Left & right storefront display windows above clean granite stall kickplates
+    // Left & right storefront display windows (real breakable display glass!) above kickplates
     for (const wx of [-2.38, 2.38]) {
       const kick = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.04, 0.74, 0.3)), kickplateMat);
       kick.position.set(wx, 0.37, 0.04);
       group.add(kick);
 
-      const pane = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.98, 2.02, 0.1)), displayGlowMat);
-      pane.position.set(wx, 1.78, 0.08);
-      group.add(pane);
-
-      const trimMid = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.02, 0.06, 0.16)), frameMat);
-      trimMid.position.set(wx, 2.28, 0.1);
-      group.add(trimMid);
+      this.destructibles.addGlassWindow({
+        id: `store-win-${b.id}-${wx < 0 ? 'L' : 'R'}`,
+        x: b.doorX + wx,
+        yBottom: b.doorY + 0.76,
+        z: b.doorZ + 0.14,
+        w: 1.98,
+        h: 2.02,
+        d: 0.1,
+        maxHp: 35,
+        includeRecessBacking: false,
+      });
     }
 
     const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.74, 0.32, 0.42)), frameMat);

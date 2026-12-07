@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import type { AudioSystem } from '../audio/AudioSystem.ts';
+import type { EffectsManager } from '../effects/EffectsManager.ts';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
+import type { WorldInteractionSystem } from '../physics/WorldInteractionSystem.ts';
 import type { Vehicle } from './Vehicle.ts';
 
 export interface DrivingInput {
@@ -12,13 +15,28 @@ export interface DrivingInput {
 export interface VehicleStepOutcome {
   impactSpeed: number;
   hitColliderHandle: number | null;
+  justWrecked: boolean;
 }
 
-function nfx_dir(yaw: number): number {
+export interface VehiclePhysicsContext {
+  interaction?: WorldInteractionSystem;
+  effects?: EffectsManager;
+  audio?: AudioSystem;
+  onVehicleCollision?: (
+    otherHandle: number,
+    pushX: number,
+    pushZ: number,
+    impactSpeed: number,
+    approachDot: number,
+  ) => boolean;
+  onVehicleWrecked?: (vehicle: Vehicle) => void;
+}
+
+function nfxDir(yaw: number): number {
   return -Math.sin(yaw);
 }
 
-function nfz_dir(yaw: number): number {
+function nfzDir(yaw: number): number {
   return -Math.cos(yaw);
 }
 
@@ -34,11 +52,27 @@ export function stepVehiclePhysics(
   dt: number,
   physics: PhysicsWorld,
   excludeHandles: Set<number>,
-  onVehicleBump?: (otherHandle: number, pushX: number, pushZ: number, speed: number) => void,
+  onVehicleBumpOrContext?:
+    | ((otherHandle: number, pushX: number, pushZ: number, speed: number) => void)
+    | VehiclePhysicsContext,
 ): VehicleStepOutcome {
+  const ctx: VehiclePhysicsContext =
+    typeof onVehicleBumpOrContext === 'function'
+      ? {
+          onVehicleCollision: (h, px, pz, sp) => {
+            onVehicleBumpOrContext(h, px, pz, sp);
+            return false;
+          },
+        }
+      : onVehicleBumpOrContext ?? {};
+
   const spec = vehicle.spec;
 
-  // Forward & right unit vectors (yaw = 0 faces -Z)
+  // Wrecked cars coast to a halt with dead engines and brakes locked
+  const effectiveInput: DrivingInput = vehicle.wrecked
+    ? { throttle: 0, steer: 0, handbrake: true, boost: false }
+    : input;
+
   const fx = -Math.sin(vehicle.yaw);
   const fz = -Math.cos(vehicle.yaw);
   const rx = Math.cos(vehicle.yaw);
@@ -47,8 +81,11 @@ export function stepVehiclePhysics(
   let forwardSpeed = vehicle.velX * fx + vehicle.velZ * fz;
   let lateralSpeed = vehicle.velX * rx + vehicle.velZ * rz;
 
-  // Boost / Nitro fuel
-  const wantsBoost = input.boost && input.throttle > 0.1 && vehicle.boostFuel > 2;
+  const engineHealthCap =
+    vehicle.wrecked ? 0 : vehicle.health / Math.max(1, vehicle.maxHealth) < 0.35 ? 0.78 : 1.0;
+
+  const wantsBoost =
+    !vehicle.wrecked && effectiveInput.boost && effectiveInput.throttle > 0.1 && vehicle.boostFuel > 2;
   vehicle.boosting = wantsBoost;
   if (wantsBoost) {
     vehicle.boostFuel = Math.max(0, vehicle.boostFuel - 28 * dt);
@@ -56,40 +93,39 @@ export function stepVehiclePhysics(
     vehicle.boostFuel = Math.min(100, vehicle.boostFuel + 12 * dt);
   }
 
-  const maxForward = wantsBoost ? spec.boostTopSpeed : spec.topSpeed;
-  const accelBoostMult = wantsBoost ? 1.55 : 1.0;
+  const maxForward = (wantsBoost ? spec.boostTopSpeed : spec.topSpeed) * engineHealthCap;
+  const accelBoostMult = (wantsBoost ? 1.55 : 1.0) * engineHealthCap;
 
   vehicle.isBraking = false;
   vehicle.isReversing = false;
 
-  // Longitudinal acceleration / braking / reverse
-  if (input.handbrake) {
+  if (effectiveInput.handbrake) {
     vehicle.isBraking = true;
-    const decel = spec.brakePower * 0.85 * dt;
+    const decel = spec.brakePower * (vehicle.wrecked ? 1.1 : 0.85) * dt;
     if (Math.abs(forwardSpeed) <= decel) {
       forwardSpeed = 0;
     } else {
       forwardSpeed -= Math.sign(forwardSpeed) * decel;
     }
-  } else if (input.throttle > 0.05) {
+  } else if (effectiveInput.throttle > 0.05) {
     if (forwardSpeed < -0.5) {
       vehicle.isBraking = true;
       forwardSpeed = Math.min(0, forwardSpeed + spec.brakePower * dt);
     } else {
       forwardSpeed = Math.min(
         maxForward,
-        forwardSpeed + spec.acceleration * accelBoostMult * input.throttle * dt,
+        forwardSpeed + spec.acceleration * accelBoostMult * effectiveInput.throttle * dt,
       );
     }
-  } else if (input.throttle < -0.05) {
+  } else if (effectiveInput.throttle < -0.05) {
     if (forwardSpeed > 1.2) {
       vehicle.isBraking = true;
       forwardSpeed = Math.max(0, forwardSpeed - spec.brakePower * dt);
     } else {
       vehicle.isReversing = true;
       forwardSpeed = Math.max(
-        -spec.reverseSpeed,
-        forwardSpeed + spec.acceleration * 0.72 * input.throttle * dt,
+        -spec.reverseSpeed * engineHealthCap,
+        forwardSpeed + spec.acceleration * 0.72 * effectiveInput.throttle * dt,
       );
     }
   } else {
@@ -101,36 +137,38 @@ export function stepVehiclePhysics(
     }
   }
 
-  // Smooth steering angle
-  const targetSteer = input.steer * spec.maxSteerAngle;
+  const targetSteer = effectiveInput.steer * spec.maxSteerAngle;
   vehicle.steerAngle = THREE.MathUtils.lerp(vehicle.steerAngle, targetSteer, Math.min(1, dt * 11));
 
-  // Speed-dependent steering authority (smooth turn-in at low speed, stable damping at highway speed)
   const absSpeed = Math.abs(forwardSpeed);
   const minMoveFactor = Math.min(1, absSpeed / 2.0);
   const highSpeedDamp = 1.0 - Math.min(0.45, (absSpeed / spec.topSpeed) * 0.4);
   const reverseSign = forwardSpeed >= -0.05 ? 1 : -1;
-  const handbrakeTurnBoost = input.handbrake && absSpeed > 4 ? 1.38 : 1.0;
+  const handbrakeTurnBoost = effectiveInput.handbrake && absSpeed > 4 ? 1.38 : 1.0;
+
+  // Apply collision-induced angular spin impulse (`yawVel`) plus driver steering
+  vehicle.yawVel *= Math.exp(-5.8 * dt);
+  if (Math.abs(vehicle.yawVel) < 0.01) vehicle.yawVel = 0;
 
   const yawDelta =
-    input.steer *
-    spec.turnRate *
-    minMoveFactor *
-    highSpeedDamp *
-    handbrakeTurnBoost *
-    reverseSign *
+    (effectiveInput.steer *
+      spec.turnRate *
+      minMoveFactor *
+      highSpeedDamp *
+      handbrakeTurnBoost *
+      reverseSign +
+      vehicle.yawVel) *
     dt;
   const prevYaw = vehicle.yaw;
   vehicle.yaw += yawDelta;
 
-  // Sweep guard if rotating long chassis into an adjacent wall/prop while cornering tightly
   if (Math.abs(yawDelta) > 0.0005) {
     const rotSweepY = vehicle.y + 0.42 + (spec.halfHeight - 0.14);
     const rotHalfH = Math.max(0.28, spec.halfHeight - 0.14);
     const overlapProbe = physics.castBoxShape(
       { x: vehicle.x, y: rotSweepY, z: vehicle.z },
       vehicle.yaw,
-      { x: nfx_dir(vehicle.yaw), y: 0, z: nfz_dir(vehicle.yaw) },
+      { x: nfxDir(vehicle.yaw), y: 0, z: nfzDir(vehicle.yaw) },
       spec.halfWidth * 0.94,
       rotHalfH,
       spec.halfLength * 0.94,
@@ -142,43 +180,41 @@ export function stepVehiclePhysics(
       vehicle.x += (overlapProbe.normalX / nLen) * 0.045;
       vehicle.z += (overlapProbe.normalZ / nLen) * 0.045;
       vehicle.yaw = lerpYawFallback(prevYaw, vehicle.yaw, 0.35);
+      vehicle.yawVel *= 0.2;
     }
   }
 
-  // Update basis after yaw change for lateral grip / drift calculation
   const nfx = -Math.sin(vehicle.yaw);
   const nfz = -Math.cos(vehicle.yaw);
   const nrx = Math.cos(vehicle.yaw);
   const nrz = -Math.sin(vehicle.yaw);
 
-  // Add cornering lateral slip on fast turns or handbrake
-  const cornerSlip = -input.steer * absSpeed * (input.handbrake ? 0.34 : 0.08) * dt;
+  const cornerSlip = -effectiveInput.steer * absSpeed * (effectiveInput.handbrake ? 0.34 : 0.08) * dt;
   lateralSpeed += cornerSlip;
 
-  const grip = input.handbrake ? spec.driftGrip : spec.lateralGrip;
+  const grip = effectiveInput.handbrake ? spec.driftGrip : spec.lateralGrip;
   lateralSpeed = THREE.MathUtils.lerp(lateralSpeed, 0, Math.min(1, grip * dt));
   vehicle.isDrifting =
-    absSpeed > 7.5 && (input.handbrake || Math.abs(lateralSpeed) > 3.2);
+    !vehicle.wrecked && absSpeed > 7.5 && (effectiveInput.handbrake || Math.abs(lateralSpeed) > 3.2);
 
-  // Reconstruct world-space velocity
   vehicle.velX = nfx * forwardSpeed + nrx * lateralSpeed;
   vehicle.velZ = nfz * forwardSpeed + nrz * lateralSpeed;
   vehicle.forwardSpeed = forwardSpeed;
   vehicle.lateralSpeed = lateralSpeed;
 
-  // Horizontal sweep collision using lifted cuboid so 0.13m sidewalk curbs don't snag bumper
   let dx = vehicle.velX * dt;
   let dz = vehicle.velZ * dt;
   let impactSpeed = 0;
   let hitColliderHandle: number | null = null;
+  let justWrecked = false;
+  let damageAppliedThisStep = false;
 
   const moveLen = Math.hypot(dx, dz);
   if (moveLen > 0.0001) {
     const sweepCenterY = vehicle.y + 0.38 + (spec.halfHeight - 0.14);
     const sweepHalfH = Math.max(0.28, spec.halfHeight - 0.14);
 
-    // Up to 2 slide iterations so wall corners slide smoothly instead of locking
-    for (let iter = 0; iter < 2; iter++) {
+    for (let iter = 0; iter < 3; iter++) {
       const iterLen = Math.hypot(dx, dz);
       if (iterLen <= 0.0001) break;
 
@@ -199,45 +235,136 @@ export function stepVehiclePhysics(
         break;
       }
 
-      // Move up to contact margin (or gently depenetrate if already flush-touching)
       const nx = hit.normalX;
       const nz = hit.normalZ;
       const nLen = Math.hypot(nx, nz) || 1;
       const unx = nx / nLen;
       const unz = nz / nLen;
+
+      const curSpeed = Math.hypot(vehicle.velX, vehicle.velZ) || 0.001;
+      const vn = vehicle.velX * unx + vehicle.velZ * unz;
+      const impact = vn < 0 ? Math.abs(vn) : curSpeed * 0.25;
+      const approachDot = THREE.MathUtils.clamp(-vn / curSpeed, 0.08, 1.0);
+
+      const contactX = vehicle.x - unx * spec.halfWidth;
+      const contactZ = vehicle.z - unz * spec.halfWidth;
+
+      // 1. Destructible prop/window/tree check: plow smoothly through if vehicle momentum exceeds threshold!
+      if (ctx.interaction?.hasCollider(hit.colliderHandle)) {
+        const outcome = ctx.interaction.applyImpactByHandle(hit.colliderHandle, {
+          damage: Math.max(12, impact * 4.5 * spec.massFactor),
+          impulse: Math.max(curSpeed, impact),
+          source: 'vehicle_impact',
+          pointX: contactX,
+          pointY: vehicle.y + spec.halfHeight * 0.75,
+          pointZ: contactZ,
+          dirX: dx / iterLen,
+          dirY: 0.18,
+          dirZ: dz / iterLen,
+          attackerIsPlayer: vehicle.occupied,
+          vehicleMassFactor: spec.massFactor,
+        });
+
+        if (outcome.plowThrough) {
+          const keep = Math.max(0.45, 1 - outcome.momentumLossRatio);
+          vehicle.velX *= keep;
+          vehicle.velZ *= keep;
+          vehicle.heaveVel -= Math.min(0.65, impact * 0.06);
+          if (impact * approachDot > 7.5 && outcome.material === 'foliage' && !damageAppliedThisStep) {
+            damageAppliedThisStep = true;
+            const dmgOut = vehicle.applyDamage(impact * 0.9, vehicle.forwardSpeed >= 0 ? 1 : -1, 0);
+            if (dmgOut.justWrecked) {
+              justWrecked = true;
+              ctx.onVehicleWrecked?.(vehicle);
+            }
+          }
+          dx *= keep;
+          dz *= keep;
+          if (impact > impactSpeed) {
+            impactSpeed = impact * 0.6;
+            hitColliderHandle = hit.colliderHandle;
+          }
+          continue;
+        }
+      }
+
       if (hit.timeOfImpact <= 0.002) {
-        vehicle.x += unx * 0.035;
-        vehicle.z += unz * 0.035;
+        vehicle.x += unx * 0.04;
+        vehicle.z += unz * 0.04;
       }
       const safeDist = Math.max(0, hit.timeOfImpact - 0.015);
       const frac = safeDist / iterLen;
       vehicle.x += dx * frac;
       vehicle.z += dz * frac;
 
-      // Slide remaining delta along obstacle normal
       let remX = dx * (1 - frac);
       let remZ = dz * (1 - frac);
-
       const dotRem = remX * unx + remZ * unz;
       if (dotRem < 0) {
         remX -= dotRem * unx;
         remZ -= dotRem * unz;
       }
 
-      const vn = vehicle.velX * unx + vehicle.velZ * unz;
       if (vn < 0) {
-        const impact = Math.abs(vn);
         if (impact > impactSpeed) {
           impactSpeed = impact;
           hitColliderHandle = hit.colliderHandle;
         }
-        onVehicleBump?.(hit.colliderHandle, -unx, -unz, impact);
+        const resolvedByOtherVehicle =
+          ctx.onVehicleCollision?.(hit.colliderHandle, -unx, -unz, impact, approachDot) ?? false;
 
-        // Gentle arcade bounce + damping so vehicles never wedge or launch
-        vehicle.velX -= vn * 1.15 * unx;
-        vehicle.velZ -= vn * 1.15 * unz;
-        vehicle.velX *= 0.84;
-        vehicle.velZ *= 0.84;
+        if (!resolvedByOtherVehicle) {
+          const restitution = 0.08 + 0.24 * approachDot;
+          vehicle.velX -= vn * (1 + restitution) * unx;
+          vehicle.velZ -= vn * (1 + restitution) * unz;
+
+          const scrapeDrag = Math.max(0.55, 1 - 0.26 * approachDot);
+          vehicle.velX *= scrapeDrag;
+          vehicle.velZ *= scrapeDrag;
+
+          const sideSign = unx * nrz - unz * nrx;
+          vehicle.yawVel = THREE.MathUtils.clamp(
+            vehicle.yawVel + sideSign * impact * (1 - approachDot) * 0.24,
+            -2.4,
+            2.4,
+          );
+        }
+
+        const jolt = Math.min(0.85, impact * approachDot * 0.075);
+        vehicle.heaveVel -= jolt;
+        const sideDot = -unx * nrx - unz * nrz;
+        vehicle.rollOffset = THREE.MathUtils.clamp(
+          vehicle.rollOffset + sideDot * jolt * 0.08,
+          -0.11,
+          0.11,
+        );
+
+        if (impact * approachDot > 3.6) {
+          ctx.effects?.spawnMaterialImpact(
+            'metal',
+            contactX,
+            vehicle.y + spec.halfHeight * 0.65,
+            contactZ,
+            unx,
+            0.35,
+            unz,
+            Math.min(1.4, impact * 0.1),
+            vehicle.y,
+          );
+          if (impact * approachDot > 5.0 && !damageAppliedThisStep) {
+            damageAppliedThisStep = true;
+            const localFwdHit = vehicle.forwardSpeed >= 0 ? 1 : -1;
+            const dmgOut = vehicle.applyDamage(
+              impact * approachDot * (resolvedByOtherVehicle ? 1.5 : 1.75),
+              localFwdHit,
+              sideDot,
+            );
+            if (dmgOut.justWrecked) {
+              justWrecked = true;
+              ctx.onVehicleWrecked?.(vehicle);
+            }
+          }
+        }
       }
 
       dx = remX;
@@ -245,37 +372,89 @@ export function stepVehiclePhysics(
     }
   }
 
-  // Recompute forward/lateral speed after any collision response
   vehicle.forwardSpeed = vehicle.velX * nfx + vehicle.velZ * nfz;
   vehicle.lateralSpeed = vehicle.velX * nrx + vehicle.velZ * nrz;
 
-  // Ground height sampling (front & rear probes) so driving over curbs & ramps is buttery smooth
-  const probeY = vehicle.y + spec.halfHeight + 0.6;
-  const frontProbe = physics.castRay(
-    { x: vehicle.x + nfx * (spec.halfLength * 0.55), y: probeY, z: vehicle.z + nfz * (spec.halfLength * 0.55) },
-    { x: 0, y: -1, z: 0 },
-    3.5,
-    undefined,
-    excludeHandles,
-  );
-  const rearProbe = physics.castRay(
-    { x: vehicle.x - nfx * (spec.halfLength * 0.55), y: probeY, z: vehicle.z - nfz * (spec.halfLength * 0.55) },
-    { x: 0, y: -1, z: 0 },
-    3.5,
-    undefined,
-    excludeHandles,
-  );
+  // 4-Corner Wheel Ground Sampling for realistic pitch, roll, curbs, ramps & uneven terrain
+  const probeY = vehicle.y + spec.halfHeight + 0.65;
+  const fHalf = spec.wheelBase * 0.45;
+  const sHalf = spec.trackWidth * 0.45;
+  const sampleWheel = (ox: number, oz: number): number | null => {
+    const r = physics.castRay(
+      { x: vehicle.x + ox, y: probeY, z: vehicle.z + oz },
+      { x: 0, y: -1, z: 0 },
+      3.8,
+      undefined,
+      excludeHandles,
+    );
+    return r ? probeY - r.distance : null;
+  };
+
+  const flY = sampleWheel(nfx * fHalf - nrx * sHalf, nfz * fHalf - nrz * sHalf);
+  const frY = sampleWheel(nfx * fHalf + nrx * sHalf, nfz * fHalf + nrz * sHalf);
+  const rlY = sampleWheel(-nfx * fHalf - nrx * sHalf, -nfz * fHalf - nrz * sHalf);
+  const rrY = sampleWheel(-nfx * fHalf + nrx * sHalf, -nfz * fHalf + nrz * sHalf);
 
   let targetGroundY = 0;
-  if (frontProbe && rearProbe) {
-    const fY = probeY - frontProbe.distance;
-    const rY = probeY - rearProbe.distance;
-    targetGroundY = Math.max(fY, rY) * 0.65 + Math.min(fY, rY) * 0.35;
-  } else if (frontProbe) {
-    targetGroundY = probeY - frontProbe.distance;
-  } else if (rearProbe) {
-    targetGroundY = probeY - rearProbe.distance;
+  let validCount = 0;
+  let sumY = 0;
+  let frontAvg = 0;
+  let frontCnt = 0;
+  let rearAvg = 0;
+  let rearCnt = 0;
+  let leftAvg = 0;
+  let leftCnt = 0;
+  let rightAvg = 0;
+  let rightCnt = 0;
+
+  if (flY !== null) {
+    sumY += flY;
+    validCount++;
+    frontAvg += flY;
+    frontCnt++;
+    leftAvg += flY;
+    leftCnt++;
   }
+  if (frY !== null) {
+    sumY += frY;
+    validCount++;
+    frontAvg += frY;
+    frontCnt++;
+    rightAvg += frY;
+    rightCnt++;
+  }
+  if (rlY !== null) {
+    sumY += rlY;
+    validCount++;
+    rearAvg += rlY;
+    rearCnt++;
+    leftAvg += rlY;
+    leftCnt++;
+  }
+  if (rrY !== null) {
+    sumY += rrY;
+    validCount++;
+    rearAvg += rrY;
+    rearCnt++;
+    rightAvg += rrY;
+    rightCnt++;
+  }
+
+  if (validCount > 0) {
+    targetGroundY = sumY / validCount;
+  }
+
+  const targetTerrainPitch =
+    frontCnt > 0 && rearCnt > 0
+      ? THREE.MathUtils.clamp(Math.atan2(frontAvg / frontCnt - rearAvg / rearCnt, spec.wheelBase * 0.9), -0.35, 0.35)
+      : 0;
+  const targetTerrainRoll =
+    leftCnt > 0 && rightCnt > 0
+      ? THREE.MathUtils.clamp(Math.atan2(leftAvg / leftCnt - rightAvg / rightCnt, spec.trackWidth * 0.9), -0.25, 0.25)
+      : 0;
+
+  vehicle.terrainPitch = THREE.MathUtils.lerp(vehicle.terrainPitch, targetTerrainPitch, Math.min(1, dt * 12));
+  vehicle.terrainRoll = THREE.MathUtils.lerp(vehicle.terrainRoll, targetTerrainRoll, Math.min(1, dt * 12));
 
   const prevVehicleY = vehicle.y;
   if (vehicle.y > targetGroundY + 0.06) {
@@ -286,27 +465,31 @@ export function stepVehiclePhysics(
     vehicle.y = THREE.MathUtils.lerp(vehicle.y, targetGroundY, Math.min(1, dt * 18));
   }
   const dyGround = vehicle.y - prevVehicleY;
-  if (Math.abs(dyGround) > 0.012) {
-    vehicle.heaveVel -= Math.max(-0.85, Math.min(0.85, dyGround * 5.2));
+  if (Math.abs(dyGround) > 0.01) {
+    vehicle.heaveVel -= Math.max(-0.95, Math.min(0.95, dyGround * 5.8));
   }
-  // Coilover suspension spring-damper vertical body response
+
   const springForce = -96 * vehicle.heaveOffset - 14 * vehicle.heaveVel;
   vehicle.heaveVel += springForce * dt;
-  vehicle.heaveOffset = THREE.MathUtils.clamp(vehicle.heaveOffset + vehicle.heaveVel * dt, -0.09, 0.09);
+  vehicle.heaveOffset = THREE.MathUtils.clamp(vehicle.heaveOffset + vehicle.heaveVel * dt, -0.1, 0.1);
 
-  // Wheel rotation & body suspension tilt feedback
   vehicle.wheelSpin -= (vehicle.forwardSpeed * dt) / spec.wheelRadius;
-  const targetPitch =
-    (vehicle.isBraking ? -0.045 : wantsBoost ? 0.04 : input.throttle * 0.022);
+  const targetPitch = vehicle.wrecked
+    ? 0
+    : vehicle.isBraking
+      ? -0.048
+      : wantsBoost
+        ? 0.042
+        : effectiveInput.throttle * 0.022;
   const targetRoll = THREE.MathUtils.clamp(
-    (-vehicle.lateralSpeed * 0.012) - input.steer * (absSpeed / spec.topSpeed) * 0.045,
-    -0.085,
-    0.085,
+    -vehicle.lateralSpeed * 0.012 - effectiveInput.steer * (absSpeed / spec.topSpeed) * 0.048,
+    -0.09,
+    0.09,
   );
   vehicle.pitchOffset = THREE.MathUtils.lerp(vehicle.pitchOffset, targetPitch, Math.min(1, dt * 9));
   vehicle.rollOffset = THREE.MathUtils.lerp(vehicle.rollOffset, targetRoll, Math.min(1, dt * 9));
 
   vehicle.syncTransforms();
 
-  return { impactSpeed, hitColliderHandle };
+  return { impactSpeed, hitColliderHandle, justWrecked };
 }

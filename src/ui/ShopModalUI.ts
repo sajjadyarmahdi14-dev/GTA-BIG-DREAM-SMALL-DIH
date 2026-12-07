@@ -134,9 +134,15 @@ export class ShopModalUI {
       for (const itemId of menu.items) {
         const item = SHOP_ITEMS[itemId];
         const wpnSnap = this.callbacks.getWeaponSnapshot?.();
+        const isExplosiveItem = item.grantWeaponId === 'grenade';
+        const grenadeStock =
+          isExplosiveItem && wpnSnap
+            ? (wpnSnap.magByWeapon.grenade ?? 0) + (wpnSnap.reserveByWeapon.grenade ?? 0)
+            : 0;
         const ownedWeapon = Boolean(
-          item.grantWeaponId && wpnSnap?.ownedWeapons.includes(item.grantWeaponId),
+          item.grantWeaponId && !isExplosiveItem && wpnSnap?.ownedWeapons.includes(item.grantWeaponId),
         );
+        const atMaxGrenades = isExplosiveItem && grenadeStock >= 7;
         const missingBaseWeapon = Boolean(
           item.grantAmmoWeaponId && wpnSnap && !wpnSnap.ownedWeapons.includes(item.grantAmmoWeaponId),
         );
@@ -145,7 +151,8 @@ export class ShopModalUI {
           item.oneTimeCollectible && snap.save.ownedCollectibles.includes(item.id),
         );
         const atMaxStack = Boolean(
-          item.storableInventoryId && item.maxStack && ownedQty >= item.maxStack && !item.oneTimeCollectible,
+          atMaxGrenades ||
+          (item.storableInventoryId && item.maxStack && ownedQty >= item.maxStack && !item.oneTimeCollectible),
         );
         const cantAfford = snap.cash < item.price;
 
@@ -157,13 +164,15 @@ export class ShopModalUI {
         info.className = 'activity-row-info';
         const stackTag = ownedCollectible || ownedWeapon
           ? 'OWNED'
-          : item.grantAmmoWeaponId && wpnSnap
-            ? `Reserve: ${wpnSnap.reserveByWeapon[item.grantAmmoWeaponId] ?? 0}`
-            : item.grantWeaponId
-              ? 'Arsenal Gear'
-              : item.storableInventoryId
-                ? `Bag: ${ownedQty}/${item.maxStack ?? 9}`
-                : 'Immediate Use';
+          : isExplosiveItem
+            ? `Stock: ${grenadeStock}/7`
+            : item.grantAmmoWeaponId && wpnSnap
+              ? `Reserve: ${wpnSnap.reserveByWeapon[item.grantAmmoWeaponId] ?? 0}`
+              : item.grantWeaponId
+                ? 'Arsenal Gear'
+                : item.storableInventoryId
+                  ? `Bag: ${ownedQty}/${item.maxStack ?? 9}`
+                  : 'Immediate Use';
         info.innerHTML = `
           <div class="activity-row-title">${item.name} <span class="activity-tag">${stackTag}</span></div>
           <div class="activity-row-desc">${item.description}</div>

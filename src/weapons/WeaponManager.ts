@@ -8,6 +8,8 @@ import type { PlayerController } from '../player/PlayerController.ts';
 import type { CrimeWantedSystem } from '../sandbox/CrimeWantedSystem.ts';
 import type { CompanionManager } from '../npcs/CompanionManager.ts';
 import type { VehicleManager } from '../vehicles/VehicleManager.ts';
+import type { EffectsManager } from '../effects/EffectsManager.ts';
+import type { WorldInteractionSystem } from '../physics/WorldInteractionSystem.ts';
 import { SIDEWALK_TOP_Y } from '../world/WorldMapData.ts';
 import { WeaponMeshBuilder } from './WeaponMeshBuilder.ts';
 import {
@@ -69,6 +71,26 @@ const CITY_WEAPON_PICKUPS: WeaponPickupSpawn[] = [
     respawnSec: 35,
     label: 'Viper MP-9 SMG (+56 Ammo)',
   },
+  {
+    id: 'pickup-grenade-sunview',
+    weaponId: 'grenade',
+    x: -18,
+    y: SIDEWALK_TOP_Y + 0.05,
+    z: 14,
+    ammoAmount: 3,
+    respawnSec: 32,
+    label: 'M67 Frag Grenades (+3)',
+  },
+  {
+    id: 'pickup-grenade-construction',
+    weaponId: 'grenade',
+    x: -120,
+    y: SIDEWALK_TOP_Y + 0.05,
+    z: 185,
+    ammoAmount: 3,
+    respawnSec: 32,
+    label: 'M67 Frag Grenades (+3)',
+  },
 ];
 
 interface ActivePickupRuntime {
@@ -87,6 +109,46 @@ export interface CombatOutcomeHooks {
   onHitMarker: (isKillOrCrit: boolean) => void;
 }
 
+interface PendingMeleeWindow {
+  delay: number;
+  remainingWindow: number;
+  damage: number;
+  range: number;
+  minDot: number;
+  maxTargets: number;
+  knockdown: boolean;
+  impulseHoriz: number;
+  impulseUp: number;
+  hitZone: 'head' | 'torso' | 'legs';
+  isBat: boolean;
+  isKick: boolean;
+  kindLabel: string;
+  hitIds: Set<string>;
+  worldHitDone: boolean;
+}
+
+interface ActiveThrownGrenade {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  fuse: number;
+  bounces: number;
+}
+
+export interface CombatSystemsWiring {
+  physics: PhysicsWorld;
+  npcManager: NPCManager;
+  companionManager: CompanionManager;
+  crimeSystem: CrimeWantedSystem;
+  vehicleManager: VehicleManager;
+  interaction: WorldInteractionSystem;
+  effects: EffectsManager;
+}
+
 export class WeaponManager {
   private scene: THREE.Scene;
   private saveSystem: SaveSystem;
@@ -95,8 +157,8 @@ export class WeaponManager {
 
   private equippedWeapon: WeaponId = 'fists';
   private ownedWeapons = new Set<WeaponId>(['fists']);
-  private magAmmo: Record<WeaponId, number> = { fists: 0, bat: 0, pistol: 12, smg: 28 };
-  private reserveAmmo: Record<WeaponId, number> = { fists: 0, bat: 0, pistol: 24, smg: 56 };
+  private magAmmo: Record<WeaponId, number> = { fists: 0, bat: 0, pistol: 12, smg: 28, grenade: 1 };
+  private reserveAmmo: Record<WeaponId, number> = { fists: 0, bat: 0, pistol: 24, smg: 56, grenade: 2 };
 
   private fireCooldown = 0;
   private reloadTimer = 0;
@@ -110,6 +172,11 @@ export class WeaponManager {
   private tracerGeo: THREE.BoxGeometry;
   private tracerMat: THREE.MeshBasicMaterial;
   private hooks: CombatOutcomeHooks;
+  private combatSystems: CombatSystemsWiring | null = null;
+  private pendingMeleeWindows: PendingMeleeWindow[] = [];
+  private thrownGrenades: ActiveThrownGrenade[] = [];
+  private lastMeleeKind = 'none';
+  private grenadesThrown = 0;
 
   private rayOrigin = new THREE.Vector3();
   private rayDir = new THREE.Vector3();
@@ -190,8 +257,8 @@ export class WeaponManager {
     this.ownedWeapons.clear();
     this.ownedWeapons.add('fists');
     this.equippedWeapon = 'fists';
-    this.magAmmo = { fists: 0, bat: 0, pistol: 12, smg: 28 };
-    this.reserveAmmo = { fists: 0, bat: 0, pistol: 24, smg: 56 };
+    this.magAmmo = { fists: 0, bat: 0, pistol: 12, smg: 28, grenade: 1 };
+    this.reserveAmmo = { fists: 0, bat: 0, pistol: 24, smg: 56, grenade: 2 };
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.persistToSave();
@@ -231,7 +298,13 @@ export class WeaponManager {
       this.magAmmo[id] = spec.magSize;
     }
     if (spec.maxReserve > 0) {
-      const add = bonusAmmo > 0 ? bonusAmmo : spec.ammoPackSize;
+      let add = bonusAmmo > 0 ? bonusAmmo : spec.ammoPackSize;
+      if (id === 'grenade' && (this.magAmmo[id] ?? 0) <= 0 && add > 0) {
+        this.magAmmo[id] = 1;
+        add -= 1;
+      } else if (!alreadyOwned && id === 'grenade' && bonusAmmo > 1) {
+        add -= 1;
+      }
       this.reserveAmmo[id] = Math.min(spec.maxReserve, (this.reserveAmmo[id] ?? 0) + add);
     }
     if (autoEquip && (id !== 'fists')) {
@@ -245,9 +318,14 @@ export class WeaponManager {
   public addAmmo(id: WeaponId, amount: number): boolean {
     const spec = WEAPON_SPECS[id];
     if (spec.maxReserve <= 0) return false;
+    let rem = amount;
+    if (id === 'grenade' && (this.magAmmo[id] ?? 0) <= 0 && rem > 0) {
+      this.magAmmo[id] = 1;
+      rem -= 1;
+    }
     const prev = this.reserveAmmo[id] ?? 0;
-    if (prev >= spec.maxReserve) return false;
-    this.reserveAmmo[id] = Math.min(spec.maxReserve, prev + amount);
+    if (rem > 0 && prev >= spec.maxReserve) return rem < amount;
+    this.reserveAmmo[id] = Math.min(spec.maxReserve, prev + rem);
     this.persistToSave();
     return true;
   }
@@ -324,10 +402,29 @@ export class WeaponManager {
     slot.timer = 0.065;
   }
 
+  public setCombatSystems(systems: CombatSystemsWiring): void {
+    this.combatSystems = systems;
+  }
+
+  public getCombatStats(): {
+    lastMeleeKind: string;
+    pendingStrikes: number;
+    activeGrenades: number;
+    grenadesThrown: number;
+  } {
+    return {
+      lastMeleeKind: this.lastMeleeKind,
+      pendingStrikes: this.pendingMeleeWindows.length,
+      activeGrenades: this.thrownGrenades.length,
+      grenadesThrown: this.grenadesThrown,
+    };
+  }
+
   public update(
     dt: number,
     player: PlayerController,
     inInterior: boolean,
+    fitnessLevel = 1,
   ): void {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
 
@@ -350,6 +447,11 @@ export class WeaponManager {
         tr.timer = Math.max(0, tr.timer - dt);
         if (tr.timer === 0) tr.mesh.visible = false;
       }
+    }
+
+    if (this.combatSystems && !inInterior) {
+      this.updatePendingMelee(dt, player, fitnessLevel);
+      this.updateThrownGrenades(dt, player);
     }
 
     const p = player.getTelemetry();
@@ -376,6 +478,228 @@ export class WeaponManager {
         this.hooks.onToast('WEAPON PICKUP', `Acquired ${pk.spec.label}! (Tab for Wheel)`, 3.2);
       }
     }
+  }
+
+  private updatePendingMelee(dt: number, player: PlayerController, _fitnessLevel: number): void {
+    const sys = this.combatSystems;
+    if (!sys) return;
+    if (player.isDead() || player.isInVehicle()) {
+      this.pendingMeleeWindows.length = 0;
+      return;
+    }
+
+    const p = player.getTelemetry();
+    const fwd = player.getForwardVector();
+
+    for (let i = this.pendingMeleeWindows.length - 1; i >= 0; i--) {
+      const win = this.pendingMeleeWindows[i];
+      if (win.delay > 0) {
+        win.delay -= dt;
+        continue;
+      }
+      win.remainingWindow -= dt;
+
+      const hitNpcs = sys.npcManager.findMeleeTargetsInCone(
+        p.x,
+        p.y + 0.9,
+        p.z,
+        fwd.x,
+        fwd.z,
+        win.range,
+        win.minDot,
+        win.maxTargets,
+      );
+
+      for (const hitNpc of hitNpcs) {
+        if (win.hitIds.has(hitNpc.spec.id)) continue;
+        win.hitIds.add(hitNpc.spec.id);
+
+        const outcome = hitNpc.takeDamage(win.damage, p.x, p.z, true, 'player', {
+          hitZone: win.hitZone,
+          knockdown: win.knockdown,
+          impulseHoriz: win.impulseHoriz,
+          impulseUp: win.impulseUp,
+        });
+
+        if (outcome.blocked) {
+          this.audio.playBlockHit();
+        } else {
+          if (win.isBat) {
+            this.audio.playBatHit();
+          } else {
+            this.audio.playPunchHit();
+          }
+          const hScale = hitNpc.spec.appearance.heightScale || 1;
+          const impactY =
+            win.hitZone === 'head'
+              ? hitNpc.feetY + 1.56 * hScale
+              : win.hitZone === 'legs'
+                ? hitNpc.feetY + 0.58 * hScale
+                : hitNpc.feetY + 1.05 * hScale;
+          sys.effects.spawnMaterialImpact(
+            'flesh',
+            hitNpc.x,
+            impactY,
+            hitNpc.z,
+            fwd.x,
+            0.25,
+            fwd.z,
+            win.knockdown ? 1.4 : 0.9,
+            hitNpc.feetY,
+          );
+          if (win.damage >= 18 || outcome.knockedOut) {
+            sys.effects.spawnBloodDecal(hitNpc.x, hitNpc.feetY, hitNpc.z, outcome.knockedOut ? 0.95 : 0.58);
+          }
+          this.hooks.onHitMarker(outcome.knockedOut || win.knockdown);
+          this.handleNpcAttackConsequences(
+            hitNpc,
+            outcome.knockedOut,
+            player,
+            sys.npcManager,
+            sys.companionManager,
+            sys.crimeSystem,
+            false,
+          );
+        }
+      }
+
+      if (!win.worldHitDone) {
+        win.worldHitDone = true;
+        sys.interaction.applyMeleeCone(p.x, p.y + 1.0, p.z, fwd.x, fwd.z, win.range, {
+          damage: win.damage,
+          impulse: win.impulseHoriz,
+          source: win.isKick ? 'kick' : win.isBat || win.kindLabel === 'uppercut' ? 'melee_heavy' : 'melee_light',
+          attackerIsPlayer: true,
+        });
+      }
+
+      if (win.remainingWindow <= 0) {
+        this.pendingMeleeWindows.splice(i, 1);
+      }
+    }
+  }
+
+  private updateThrownGrenades(dt: number, player: PlayerController): void {
+    const sys = this.combatSystems;
+    if (!sys) return;
+
+    for (let i = this.thrownGrenades.length - 1; i >= 0; i--) {
+      const g = this.thrownGrenades[i];
+      g.fuse -= dt;
+      g.vy = Math.max(-28, g.vy - 20 * dt);
+
+      const stepDx = g.vx * dt;
+      const stepDy = g.vy * dt;
+      const stepDz = g.vz * dt;
+      const stepDist = Math.hypot(stepDx, stepDy, stepDz);
+
+      if (stepDist > 0.002) {
+        const hit = sys.physics.castCapsuleShape(
+          { x: g.x, y: g.y, z: g.z },
+          { x: stepDx / stepDist, y: stepDy / stepDist, z: stepDz / stepDist },
+          0.01,
+          0.09,
+          stepDist + 0.14,
+          player.collider,
+          undefined,
+          true,
+        );
+        if (hit && hit.timeOfImpact <= stepDist + 0.12) {
+          const hitX = g.x + (stepDx / stepDist) * Math.max(0, hit.timeOfImpact - 0.1);
+          const hitY = g.y + (stepDy / stepDist) * Math.max(0, hit.timeOfImpact - 0.1);
+          const hitZ = g.z + (stepDz / stepDist) * Math.max(0, hit.timeOfImpact - 0.1);
+          g.x = hitX;
+          g.y = hitY;
+          g.z = hitZ;
+
+          if (Math.abs(hit.normalY) > 0.55) {
+            // Bounce / roll on ground
+            g.vy = Math.abs(g.vy) > 1.8 ? Math.abs(g.vy) * 0.36 : 0;
+            g.vx *= 0.62;
+            g.vz *= 0.62;
+          } else {
+            // Wall / obstacle bounce using surface normal
+            const dot = g.vx * hit.normalX + g.vz * hit.normalZ;
+            if (dot < 0) {
+              g.vx = (g.vx - 2 * dot * hit.normalX) * 0.55;
+              g.vz = (g.vz - 2 * dot * hit.normalZ) * 0.55;
+            }
+          }
+          g.bounces++;
+          if (g.bounces <= 3 && Math.hypot(g.vx, g.vy, g.vz) > 1.4) {
+            this.audio.playMetalHit(0.28);
+          }
+        } else {
+          g.x += stepDx;
+          g.y += stepDy;
+          g.z += stepDz;
+        }
+      }
+
+      g.mesh.position.set(g.x, g.y, g.z);
+      g.mesh.rotation.x += dt * 7.5;
+      g.mesh.rotation.z += dt * 5.2;
+
+      if (g.fuse <= 0) {
+        this.scene.remove(g.mesh);
+        this.thrownGrenades.splice(i, 1);
+        sys.interaction.triggerExplosion({
+          x: g.x,
+          y: g.y,
+          z: g.z,
+          radius: 9.8,
+          maxDamage: 140,
+          maxImpulse: 14.5,
+          attackerIsPlayer: true,
+        });
+      }
+    }
+  }
+
+  public tryKick(opts: {
+    player: PlayerController;
+    camera: THREE.Camera;
+    insideInterior: boolean;
+    interiorBagAction?: () => void;
+    fitnessLevel: number;
+  }): boolean {
+    const { player, camera, insideInterior, interiorBagAction, fitnessLevel } = opts;
+    if (player.isInVehicle() || player.isDead() || this.fireCooldown > 0 || this.reloadTimer > 0) {
+      return false;
+    }
+    const camFwd = new THREE.Vector3();
+    camera.getWorldDirection(camFwd);
+    const camYaw = Math.atan2(-camFwd.x, -camFwd.z);
+    const kickKind = player.tryStartKick(camYaw);
+    if (!kickKind) return false;
+
+    this.fireCooldown = 0.44;
+    this.lastMeleeKind = kickKind;
+
+    if (insideInterior) {
+      interiorBagAction?.();
+      return true;
+    }
+
+    const dmg = Math.round(28 * (1 + Math.max(0, fitnessLevel - 1) * 0.08));
+    this.pendingMeleeWindows.push({
+      delay: 0.14,
+      remainingWindow: 0.12,
+      damage: dmg,
+      range: 2.55,
+      minDot: 0.25,
+      maxTargets: 2,
+      knockdown: true,
+      impulseHoriz: 7.4,
+      impulseUp: 2.6,
+      hitZone: 'torso',
+      isBat: false,
+      isKick: true,
+      kindLabel: kickKind,
+      hitIds: new Set<string>(),
+      worldHitDone: false,
+    });
+    return true;
   }
 
   public tryAttackOrFire(opts: {
@@ -409,10 +733,10 @@ export class WeaponManager {
 
     const spec = WEAPON_SPECS[this.equippedWeapon];
 
-    // Inside interiors: allow punching gym bag, prevent discharge of firearms indoors
+    // Inside interiors: allow punching gym bag, prevent discharge of firearms/explosives indoors
     if (insideInterior) {
       if (spec.category !== 'melee') {
-        this.hooks.onToast('SAFE ZONE', 'Firearms holstered indoors.', 2.0);
+        this.hooks.onToast('SAFE ZONE', 'Weapons holstered indoors.', 2.0);
         this.fireCooldown = 0.3;
         return false;
       }
@@ -421,30 +745,102 @@ export class WeaponManager {
         this.fireCooldown = spec.fireIntervalSec;
         return true;
       }
-      return player.tryStartPunch(this.equippedWeapon === 'bat' ? 'bat' : 'fists');
+      return player.tryStartMeleeAttack(this.equippedWeapon === 'bat' ? 'bat' : 'fists') !== null;
     }
 
-    // Melee combat (Fists or Alloy Bat)
+    // Melee combat (Fists 5-move boxing combo OR Alloy Bat) with timed active hit windows
     if (spec.category === 'melee') {
       const mode = this.equippedWeapon === 'bat' ? 'bat' : 'fists';
-      if (!player.tryStartPunch(mode)) return false;
+      const camFwd = new THREE.Vector3();
+      camera.getWorldDirection(camFwd);
+      const aimYaw = Math.atan2(-camFwd.x, -camFwd.z);
+      const moveKind = player.tryStartMeleeAttack(mode, aimYaw);
+      if (!moveKind) return false;
       this.fireCooldown = spec.fireIntervalSec;
+      this.lastMeleeKind = moveKind;
+
+      const multMap: Record<typeof moveKind, { dmgMult: number; delay: number; knockdown: boolean; impH: number; impUp: number; zone: 'head' | 'torso' | 'legs'; dot: number; targets: number }> = {
+        jab: { dmgMult: 0.9, delay: 0.08, knockdown: false, impH: 3.4, impUp: 0.4, zone: 'head', dot: 0.32, targets: 1 },
+        cross: { dmgMult: 1.15, delay: 0.11, knockdown: false, impH: 4.5, impUp: 0.6, zone: 'head', dot: 0.28, targets: 1 },
+        hook: { dmgMult: 1.28, delay: 0.12, knockdown: false, impH: 5.2, impUp: 0.8, zone: 'head', dot: 0.12, targets: 2 },
+        body: { dmgMult: 1.12, delay: 0.11, knockdown: false, impH: 4.4, impUp: 0.5, zone: 'torso', dot: 0.25, targets: 1 },
+        uppercut: { dmgMult: 1.48, delay: 0.14, knockdown: true, impH: 5.6, impUp: 3.4, zone: 'head', dot: 0.28, targets: 1 },
+        bat: { dmgMult: 1.1, delay: 0.14, knockdown: true, impH: 6.8, impUp: 2.0, zone: 'torso', dot: -0.05, targets: 2 },
+      };
+      const cfg = multMap[moveKind];
+      const dmg = Math.round(spec.damage * cfg.dmgMult * (1 + Math.max(0, fitnessLevel - 1) * 0.08));
+
+      this.pendingMeleeWindows.push({
+        delay: cfg.delay,
+        remainingWindow: 0.12,
+        damage: dmg,
+        range: spec.range,
+        minDot: cfg.dot,
+        maxTargets: cfg.targets,
+        knockdown: cfg.knockdown,
+        impulseHoriz: cfg.impH,
+        impulseUp: cfg.impUp,
+        hitZone: cfg.zone,
+        isBat: mode === 'bat',
+        isKick: false,
+        kindLabel: moveKind,
+        hitIds: new Set<string>(),
+        worldHitDone: false,
+      });
+      return true;
+    }
+
+    // Thrown Frag Grenade (Slot 5)
+    if (spec.category === 'explosive') {
+      let curMag = this.magAmmo.grenade ?? 0;
+      if (curMag <= 0 && (this.reserveAmmo.grenade ?? 0) > 0) {
+        curMag = 1;
+        this.magAmmo.grenade = 1;
+        this.reserveAmmo.grenade -= 1;
+      }
+      if (curMag <= 0) {
+        this.audio.playEmptyClick();
+        this.hooks.onToast('OUT OF GRENADES', 'Grab grenades at Jelly Mart or city pickups.', 2.2);
+        this.fireCooldown = 0.35;
+        return false;
+      }
+
+      const camFwd = new THREE.Vector3();
+      camera.getWorldDirection(camFwd);
+      const aimYaw = Math.atan2(-camFwd.x, -camFwd.z);
+      if (!player.tryStartThrow(aimYaw)) return false;
+
+      this.magAmmo.grenade = curMag - 1;
+      if (this.magAmmo.grenade === 0 && (this.reserveAmmo.grenade ?? 0) > 0) {
+        this.magAmmo.grenade = 1;
+        this.reserveAmmo.grenade -= 1;
+      }
+      this.fireCooldown = spec.fireIntervalSec;
+      this.grenadesThrown++;
+      this.lastMeleeKind = 'throw';
+      this.persistToSave();
 
       const p = player.getTelemetry();
-      const fwd = player.getForwardVector();
-      const hitNpc = npcManager.findPunchTargets(p.x, p.y + 0.9, p.z, fwd.x, fwd.z, spec.range);
-      if (!hitNpc) return true;
+      const { group } = this.meshBuilder.createEquippedMesh('grenade');
+      const spawnX = p.x - Math.sin(aimYaw) * 0.45 + Math.cos(aimYaw) * 0.25;
+      const spawnY = p.y + 1.48;
+      const spawnZ = p.z - Math.cos(aimYaw) * 0.45 - Math.sin(aimYaw) * 0.25;
+      group.position.set(spawnX, spawnY, spawnZ);
+      this.scene.add(group);
 
-      const dmg = Math.round(spec.damage * (1 + Math.max(0, fitnessLevel - 1) * 0.08));
-      const outcome = hitNpc.takeDamage(dmg, p.x, p.z, true);
-      if (this.equippedWeapon === 'bat') {
-        this.audio.playBatHit();
-      } else {
-        this.audio.playPunchHit();
-      }
-      this.hooks.onHitMarker(outcome.knockedOut);
-
-      this.handleNpcAttackConsequences(hitNpc, outcome.knockedOut, player, npcManager, companionManager, crimeSystem, false);
+      const throwSpeed = 16.5;
+      const pitchBoost = Math.max(-0.15, camFwd.y) * 12 + 5.2;
+      this.thrownGrenades.push({
+        mesh: group,
+        x: spawnX,
+        y: spawnY,
+        z: spawnZ,
+        vx: camFwd.x * throwSpeed,
+        vy: pitchBoost,
+        vz: camFwd.z * throwSpeed,
+        fuse: 1.65,
+        bounces: 0,
+      });
       return true;
     }
 
@@ -527,8 +923,30 @@ export class WeaponManager {
       this.spawnTracer(this.muzzleWorld, this.hitPoint);
 
       const dmg = Math.round(spec.damage * (npcHit.isHeadshot ? spec.headshotMult : 1.0));
-      const outcome = npcHit.npc.takeDamage(dmg, p.x, p.z, true);
+      const outcome = npcHit.npc.takeDamage(dmg, p.x, p.z, true, 'player', {
+        hitZone: npcHit.hitZone,
+        knockdown: npcHit.isHeadshot && dmg >= 38,
+        impulseHoriz: spec.id === 'pistol' ? 4.8 : 3.2,
+        impulseUp: npcHit.isHeadshot ? 1.8 : 0.6,
+      });
       this.audio.playPunchHit();
+      this.combatSystems?.effects.spawnMaterialImpact(
+        'flesh',
+        this.hitPoint.x,
+        this.hitPoint.y,
+        this.hitPoint.z,
+        -this.rayDir.x,
+        0.2,
+        -this.rayDir.z,
+        npcHit.isHeadshot ? 1.3 : 0.85,
+        npcHit.npc.feetY,
+      );
+      this.combatSystems?.effects.spawnBloodDecal(
+        npcHit.npc.x,
+        npcHit.npc.feetY,
+        npcHit.npc.z,
+        outcome.knockedOut ? 0.95 : 0.55,
+      );
       this.hooks.onHitMarker(outcome.knockedOut || npcHit.isHeadshot);
       this.handleNpcAttackConsequences(
         npcHit.npc,
@@ -544,9 +962,56 @@ export class WeaponManager {
       this.spawnTracer(this.muzzleWorld, this.hitPoint);
       if (worldHit) {
         const hitVeh = vehicleManager.getByCollider(worldHit.colliderHandle);
-        if (hitVeh && hitVeh.isTraffic) {
-          hitVeh.heaveVel -= 0.45;
+        if (hitVeh) {
+          const vFwdX = -Math.sin(hitVeh.yaw);
+          const vFwdZ = -Math.cos(hitVeh.yaw);
+          const relX = this.hitPoint.x - hitVeh.x;
+          const relZ = this.hitPoint.z - hitVeh.z;
+          const localFwd = (relX * vFwdX + relZ * vFwdZ) / Math.max(0.8, hitVeh.spec.halfLength);
+          const hitResult = hitVeh.applyDamage(spec.damage * 0.85, localFwd, 0.2);
+          this.combatSystems?.effects.spawnMaterialImpact(
+            'metal',
+            this.hitPoint.x,
+            this.hitPoint.y,
+            this.hitPoint.z,
+            -this.rayDir.x,
+            0.35,
+            -this.rayDir.z,
+            0.9,
+          );
+          this.audio.playMetalHit(0.32);
+          if (hitResult.justWrecked) {
+            vehicleManager.handleWreckedVehicleExplosion(hitVeh);
+          }
           npcManager.notifyViolenceAt(hitVeh.x, hitVeh.z, true, 24);
+        } else {
+          const hitOutcome = this.combatSystems?.interaction.applyImpactByHandle(
+            worldHit.colliderHandle,
+            {
+              damage: spec.damage,
+              impulse: spec.damage * 0.25,
+              source: 'bullet',
+              pointX: this.hitPoint.x,
+              pointY: this.hitPoint.y,
+              pointZ: this.hitPoint.z,
+              dirX: this.rayDir.x,
+              dirY: this.rayDir.y,
+              dirZ: this.rayDir.z,
+              attackerIsPlayer: true,
+            },
+          );
+          if (!hitOutcome?.handled) {
+            this.combatSystems?.effects.spawnMaterialImpact(
+              'concrete',
+              this.hitPoint.x,
+              this.hitPoint.y,
+              this.hitPoint.z,
+              -this.rayDir.x,
+              0.35,
+              -this.rayDir.z,
+              0.7,
+            );
+          }
         }
       }
       // Gunfire noise alerts nearby pedestrians/cops
@@ -610,6 +1075,11 @@ export class WeaponManager {
     for (const pk of this.pickups) {
       this.scene.remove(pk.mesh);
     }
+    for (const g of this.thrownGrenades) {
+      this.scene.remove(g.mesh);
+    }
+    this.thrownGrenades.length = 0;
+    this.pendingMeleeWindows.length = 0;
     this.tracerGeo.dispose();
     this.tracerMat.dispose();
     this.meshBuilder.dispose();

@@ -2,7 +2,23 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '../physics/PhysicsWorld.ts';
 import type { DistrictKind } from '../core/Types.ts';
-import { CLIP_NOMINAL_SPEEDS, type SkeletalClipName } from '../characters/CharacterAnimationClips.ts';
+import {
+  BONE_CHEST,
+  BONE_FOREARM_L,
+  BONE_FOREARM_R,
+  BONE_HEAD,
+  BONE_HIPS,
+  BONE_NECK,
+  BONE_SHIN_L,
+  BONE_SHIN_R,
+  BONE_SPINE,
+  BONE_THIGH_L,
+  BONE_THIGH_R,
+  BONE_UPPER_ARM_L,
+  BONE_UPPER_ARM_R,
+  CLIP_NOMINAL_SPEEDS,
+  type SkeletalClipName,
+} from '../characters/CharacterAnimationClips.ts';
 import { WORLD_HALF_EXTENT, getDistrictKindAt } from '../world/WorldMapData.ts';
 import type { BuiltNPCMesh } from './NPCAppearance.ts';
 import { createDefaultMemory } from './NPCDialogueData.ts';
@@ -55,6 +71,22 @@ export class NPCEntity {
   public punchCooldown = 0;
   public punchAnimTimer = 0;
   public hitReactTimer = 0;
+  public npcBlocking = false;
+  public npcBlockTimer = 0;
+  public meleeActionClip: SkeletalClipName = 'melee_jab';
+  public ragdollActive = false;
+  public isLethalDeath = false;
+  public ragdollTimer = 0;
+  public ragdollHoldTimer = 0;
+  public getupTimer = 0;
+  public getupType: 'back' | 'front' = 'back';
+  public hitZone: 'head' | 'torso' | 'legs' = 'torso';
+  public fallPitchTarget = -Math.PI * 0.45;
+  public fallRollTarget = 0;
+  public fallSpin = 0;
+  public ragdollDrop = 0;
+  private ragdollSeed = Math.random() * 10;
+  public postRecoveryState: NPCBehaviorState = 'Combat';
   public fleeFromX = 0;
   public fleeFromZ = 0;
   public recoverTimer = 0;
@@ -221,34 +253,66 @@ export class NPCEntity {
     attackerZ: number,
     fromPlayer: boolean,
     attackerId = 'player',
-  ): { knockedOut: boolean; foughtBack: boolean } {
-    if (this.state === 'Incapacitated') {
-      return { knockedOut: false, foughtBack: false };
+    opts?: {
+      hitZone?: 'head' | 'torso' | 'legs';
+      knockdown?: boolean;
+      impulseUp?: number;
+      impulseHoriz?: number;
+      ignoreBlock?: boolean;
+    },
+  ): { knockedOut: boolean; foughtBack: boolean; blocked: boolean } {
+    if (this.state === 'Incapacitated' || this.getupTimer > 0) {
+      return { knockedOut: false, foughtBack: false, blocked: false };
     }
     if (this.state === 'Sitting') {
       this.collider.setEnabled(true);
     }
 
-    this.health = Math.max(0, this.health - amount);
+    const hitZone = opts?.hitZone ?? 'torso';
+    const wasBlocked = this.npcBlocking && !opts?.ignoreBlock && !opts?.knockdown;
+    const effDamage = wasBlocked ? Math.max(2, Math.round(amount * 0.35)) : amount;
+    if (wasBlocked) {
+      this.npcBlockTimer = Math.max(0, this.npcBlockTimer - 0.35);
+    }
+
+    this.health = Math.max(0, this.health - effDamage);
     if (fromPlayer) {
       this.memory.attackedByPlayer = true;
       this.memory.witnessedTrouble = true;
     }
 
-    // Small knockback impulse away from attacker + physical stagger timer
     const kx = this.x - attackerX;
     const kz = this.z - attackerZ;
     const kLen = Math.hypot(kx, kz) || 1;
-    const knockMag = amount >= 45 ? 6.2 : 4.6;
-    this.vx = (kx / kLen) * knockMag;
-    this.vz = (kz / kLen) * knockMag;
-    this.hitReactTimer = 0.34;
+    const dirX = kx / kLen;
+    const dirZ = kz / kLen;
+    const knockMag =
+      opts?.impulseHoriz ?? (wasBlocked ? 1.8 : effDamage >= 45 || opts?.knockdown ? 6.8 : 4.4);
+    this.vx = dirX * knockMag;
+    this.vz = dirZ * knockMag;
+    this.hitZone = hitZone;
+    this.hitReactTimer = wasBlocked ? 0.14 : 0.36;
+
+    const p = this.spec.personality;
+    const willFight =
+      this.spec.role === 'police' ||
+      this.spec.specialId === 'sajjad' ||
+      this.spec.specialId === 'amir' ||
+      p === 'bold' ||
+      p === 'gym' ||
+      p === 'street';
 
     if (this.health <= 0) {
-      this.state = 'Incapacitated';
-      this.collider.setEnabled(false);
-      this.recoverTimer = this.spec.role === 'special' || this.isCompanion ? 10 : 16;
-      this.mesh.skeletal?.playLocomotion('death', 0.1, 1.0);
+      this.triggerRagdoll(
+        this.vx,
+        opts?.impulseUp ?? (knockMag > 5.5 ? 2.6 : 1.0),
+        this.vz,
+        true,
+        hitZone,
+        attackerX,
+        attackerZ,
+      );
+      this.recoverTimer = this.spec.role === 'special' || this.isCompanion ? 10 : 9999;
       this.setBark(
         this.spec.specialId === 'sajjad'
           ? 'Bro... lucky shot... I wasn’t braced...'
@@ -259,27 +323,51 @@ export class NPCEntity {
               : 'Ugh... I’m down...',
         3.0,
       );
-      return { knockedOut: true, foughtBack: false };
+      return { knockedOut: true, foughtBack: false, blocked: wasBlocked };
+    }
+
+    // Non-lethal heavy knockdown (kicks, heavy strikes, explosions, moderate car impacts)
+    if (opts?.knockdown || (!wasBlocked && effDamage >= 38)) {
+      this.postRecoveryState = this.isCompanion
+        ? 'Following'
+        : willFight
+          ? 'Combat'
+          : 'Fleeing';
+      if (willFight) {
+        this.targetHostileId = attackerId;
+        this.stateTimer = 14;
+      } else {
+        this.fleeFromX = attackerX;
+        this.fleeFromZ = attackerZ;
+      }
+      this.triggerRagdoll(
+        this.vx,
+        opts?.impulseUp ?? 2.4,
+        this.vz,
+        false,
+        hitZone,
+        attackerX,
+        attackerZ,
+      );
+      return { knockedOut: false, foughtBack: willFight, blocked: false };
     }
 
     if (!this.isCompanion) {
-      this.mesh.skeletal?.triggerAction('hit_react', { blendIn: 0.04, blendOut: 0.14 });
+      const reactClip: SkeletalClipName = wasBlocked
+        ? 'combat_block'
+        : hitZone === 'head'
+          ? 'hit_react_head'
+          : hitZone === 'legs' || effDamage >= 22
+            ? 'hit_react_heavy'
+            : 'hit_react_torso';
+      this.mesh.skeletal?.triggerAction(reactClip, { blendIn: 0.04, blendOut: 0.14 });
     }
 
     // Companion shouldn't turn hostile on player over one accidental nudge unless dismissed & hit repeatedly
     if (this.isCompanion && fromPlayer) {
       this.setBark('Yo chill! Watch where you swing!', 2.4);
-      return { knockedOut: false, foughtBack: false };
+      return { knockedOut: false, foughtBack: false, blocked: wasBlocked };
     }
-
-    const p = this.spec.personality;
-    const willFight =
-      this.spec.role === 'police' ||
-      this.spec.specialId === 'sajjad' ||
-      this.spec.specialId === 'amir' ||
-      p === 'bold' ||
-      p === 'gym' ||
-      p === 'street';
 
     if (willFight) {
       this.state = 'Combat';
@@ -295,11 +383,291 @@ export class NPCEntity {
               : 'Oh, you wanna throw hands?!',
         2.8,
       );
-      return { knockedOut: false, foughtBack: true };
+      return { knockedOut: false, foughtBack: true, blocked: wasBlocked };
     }
 
     this.triggerFlee(attackerX, attackerZ, 'Watch out!! Crazy out here!');
-    return { knockedOut: false, foughtBack: false };
+    return { knockedOut: false, foughtBack: false, blocked: wasBlocked };
+  }
+
+  public triggerRagdoll(
+    impulseX: number,
+    impulseY: number,
+    impulseZ: number,
+    lethal: boolean,
+    hitZone: 'head' | 'torso' | 'legs' = 'torso',
+    attackerX?: number,
+    attackerZ?: number,
+  ): void {
+    this.state = 'Incapacitated';
+    this.collider.setEnabled(false);
+    this.npcBlocking = false;
+    this.npcBlockTimer = 0;
+    this.ragdollActive = true;
+    this.isLethalDeath = lethal;
+    this.ragdollTimer = 0;
+    this.ragdollDrop = 0;
+    this.ragdollHoldTimer = lethal ? 9999 : 1.15 + (this.ragdollSeed % 0.65);
+    this.getupTimer = 0;
+    this.hitZone = hitZone;
+
+    let pushX = impulseX;
+    let pushZ = impulseZ;
+    if (Math.hypot(pushX, pushZ) < 0.2 && attackerX !== undefined && attackerZ !== undefined) {
+      pushX = this.x - attackerX;
+      pushZ = this.z - attackerZ;
+    }
+    const pushLen = Math.hypot(pushX, pushZ) || 1;
+    const dirX = pushX / pushLen;
+    const dirZ = pushZ / pushLen;
+
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const dotFwd = dirX * fwdX + dirZ * fwdZ;
+    const dotRight = dirX * rightX + dirZ * rightZ;
+
+    if (dotFwd > 0.25) {
+      // Hit from behind -> collapse forward onto chest
+      this.fallPitchTarget = Math.PI * 0.44;
+      this.fallRollTarget = dotRight * 0.26;
+      this.getupType = 'front';
+    } else if (dotFwd < -0.25) {
+      // Hit from front -> fall backward onto back
+      this.fallPitchTarget = -Math.PI * 0.45;
+      this.fallRollTarget = dotRight * 0.26;
+      this.getupType = 'back';
+    } else {
+      // Broadside hit -> sideways sprawl
+      this.fallPitchTarget = dotFwd >= 0 ? Math.PI * 0.32 : -Math.PI * 0.34;
+      this.fallRollTarget = dotRight >= 0 ? -Math.PI * 0.4 : Math.PI * 0.4;
+      this.getupType = dotFwd >= 0 ? 'front' : 'back';
+    }
+
+    this.vx = impulseX;
+    this.vz = impulseZ;
+    this.vy = Math.max(this.vy, impulseY);
+    if (this.vy > 0.6) {
+      this.y += 0.08;
+    }
+    this.fallSpin = dotRight * Math.min(4.2, pushLen * 0.35 + (impulseY > 2 ? 1.8 : 0.4));
+
+    this.mesh.skeletal?.setUpperBodyLayer(null, 0, 0.05);
+    this.mesh.skeletal?.setExpression('surprised');
+    this.mesh.skeletal?.setPostMixerHook((bones) => this.applyRagdollBonePosture(bones));
+  }
+
+  private applyRagdollBonePosture(bones: Record<string, THREE.Bone>): void {
+    const b = Math.min(1, this.ragdollTimer / 0.26);
+    const ease = 1 - (1 - b) * (1 - b);
+    const sp = Math.hypot(this.vx, this.vz) + Math.max(0, Math.abs(this.vy) - 0.5);
+    const airFactor = this.feetY > this.groundY + 0.14 ? 1.0 : Math.min(0.45, sp / 6.5);
+    const t = this.ragdollTimer * 9.5 + this.ragdollSeed;
+    const flailA = Math.sin(t) * 0.55 * airFactor;
+    const flailB = Math.cos(t * 1.15) * 0.5 * airFactor;
+
+    const hips = bones[BONE_HIPS];
+    if (hips) {
+      hips.position.y = THREE.MathUtils.lerp(hips.position.y, 0.19 + airFactor * 0.14, ease);
+      hips.rotation.x = THREE.MathUtils.lerp(hips.rotation.x, this.fallPitchTarget + flailA * 0.14, ease);
+      hips.rotation.z = THREE.MathUtils.lerp(hips.rotation.z, this.fallRollTarget + flailB * 0.12, ease);
+    }
+    const spine = bones[BONE_SPINE];
+    if (spine) {
+      const curl = this.getupType === 'front' ? -0.18 : 0.22;
+      spine.rotation.x = THREE.MathUtils.lerp(spine.rotation.x, curl + flailA * 0.22, ease);
+      spine.rotation.z = THREE.MathUtils.lerp(spine.rotation.z, Math.sin(this.ragdollSeed) * 0.16, ease);
+    }
+    const chest = bones[BONE_CHEST];
+    if (chest) {
+      chest.rotation.x = THREE.MathUtils.lerp(chest.rotation.x, (this.getupType === 'front' ? -0.14 : 0.16), ease);
+    }
+    const neck = bones[BONE_NECK];
+    const head = bones[BONE_HEAD];
+    const headSnap = this.hitZone === 'head' ? 0.42 : 0.2;
+    if (neck) neck.rotation.x = THREE.MathUtils.lerp(neck.rotation.x, headSnap * 0.5, ease);
+    if (head) {
+      head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, headSnap + flailB * 0.18, ease);
+      head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, Math.sin(this.ragdollSeed * 5) * 0.34, ease);
+    }
+    const armSpread = 0.78 + 0.35 * Math.sin(this.ragdollSeed * 3);
+    const armL = bones[BONE_UPPER_ARM_L];
+    const armR = bones[BONE_UPPER_ARM_R];
+    const fL = bones[BONE_FOREARM_L];
+    const fR = bones[BONE_FOREARM_R];
+    if (armL) {
+      armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, 0.35 + flailA, ease);
+      armL.rotation.z = THREE.MathUtils.lerp(armL.rotation.z, -armSpread - flailB * 0.35, ease);
+    }
+    if (armR) {
+      armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, 0.28 - flailA * 0.85, ease);
+      armR.rotation.z = THREE.MathUtils.lerp(armR.rotation.z, armSpread + flailB * 0.35, ease);
+    }
+    if (fL) fL.rotation.x = THREE.MathUtils.lerp(fL.rotation.x, 0.42 + Math.abs(flailB) * 0.4, ease);
+    if (fR) fR.rotation.x = THREE.MathUtils.lerp(fR.rotation.x, 0.34 + Math.abs(flailA) * 0.4, ease);
+
+    const thighL = bones[BONE_THIGH_L];
+    const thighR = bones[BONE_THIGH_R];
+    const shinL = bones[BONE_SHIN_L];
+    const shinR = bones[BONE_SHIN_R];
+    const legCurl = this.hitZone === 'legs' ? 0.68 : 0.26;
+    if (thighL) {
+      thighL.rotation.x = THREE.MathUtils.lerp(thighL.rotation.x, legCurl + flailB * 0.55, ease);
+      thighL.rotation.z = THREE.MathUtils.lerp(thighL.rotation.z, -0.22 - 0.1 * Math.cos(this.ragdollSeed), ease);
+    }
+    if (thighR) {
+      thighR.rotation.x = THREE.MathUtils.lerp(thighR.rotation.x, legCurl * 0.7 - flailB * 0.5, ease);
+      thighR.rotation.z = THREE.MathUtils.lerp(thighR.rotation.z, 0.22 + 0.1 * Math.sin(this.ragdollSeed), ease);
+    }
+    if (shinL) shinL.rotation.x = THREE.MathUtils.lerp(shinL.rotation.x, -0.45 - Math.abs(flailA) * 0.4, ease);
+    if (shinR) shinR.rotation.x = THREE.MathUtils.lerp(shinR.rotation.x, -0.35 - Math.abs(flailB) * 0.35, ease);
+  }
+
+  public startGetupRecovery(): void {
+    this.ragdollActive = false;
+    this.isLethalDeath = false;
+    this.ragdollHoldTimer = 0;
+    this.getupTimer = 0.94;
+    this.vx = 0;
+    this.vz = 0;
+    this.vy = 0;
+    this.fallSpin = 0;
+    this.mesh.skeletal?.setPostMixerHook(null);
+    this.mesh.skeletal?.setExpression(this.postRecoveryState === 'Combat' ? 'angry' : 'surprised');
+    this.mesh.skeletal?.triggerAction(
+      this.getupType === 'front' ? 'getup_front' : 'getup_back',
+      { blendIn: 0.06, blendOut: 0.14, timeScale: 1.0 },
+    );
+  }
+
+  public stepRagdollAndGetup(dt: number, physics: PhysicsWorld): 'ragdoll' | 'getup' | 'done' {
+    if (this.getupTimer > 0) {
+      this.getupTimer = Math.max(0, this.getupTimer - dt);
+      this.updateVisualAnimation(dt, 0);
+      this.syncVisualPosition();
+      if (this.getupTimer <= 0) {
+        this.collider.setEnabled(true);
+        this.mesh.root.rotation.set(0, this.yaw, 0);
+        this.state = this.postRecoveryState;
+        this.stateTimer = this.state === 'Combat' ? 12 : 4.5;
+        return 'done';
+      }
+      return 'getup';
+    }
+
+    if (!this.ragdollActive) {
+      this.updateVisualAnimation(dt, 0);
+      return 'ragdoll';
+    }
+
+    this.ragdollTimer += dt;
+    const grounded = this.feetY <= this.groundY + 0.07;
+    const drag = grounded ? 5.6 : 0.6;
+    const damp = Math.exp(-drag * dt);
+    this.vx *= damp;
+    this.vz *= damp;
+
+    if (Math.abs(this.fallSpin) > 0.04) {
+      this.yaw += this.fallSpin * dt;
+      this.fallSpin *= Math.exp(-(grounded ? 6.5 : 1.4) * dt);
+    }
+
+    const horizSp = Math.hypot(this.vx, this.vz);
+    if (horizSp > 0.08) {
+      const prevX = this.x;
+      const prevZ = this.z;
+      this.displaceRagdollSafe(this.vx * dt, this.vz * dt, physics);
+      // Soft bounce if slammed into a wall cleanly
+      if (Math.hypot(this.x - prevX, this.z - prevZ) < horizSp * dt * 0.25 && horizSp > 2.2) {
+        this.vx *= -0.25;
+        this.vz *= -0.25;
+      }
+    } else {
+      this.vx = 0;
+      this.vz = 0;
+    }
+
+    // Raycast down for exact ground under ragdoll (allows falling down stairs, ledges & off hoods!)
+    _rayOrigin.x = this.x;
+    _rayOrigin.y = this.feetY + 1.05;
+    _rayOrigin.z = this.z;
+    _rayDir.x = 0;
+    _rayDir.y = -1;
+    _rayDir.z = 0;
+    const gHit = physics.castRay(_rayOrigin, _rayDir, 10.0, this.collider, undefined, true);
+    if (gHit) {
+      const sampleY = _rayOrigin.y - gHit.distance;
+      if (sampleY <= this.groundY + 0.55) {
+        this.groundY = sampleY;
+      }
+    }
+
+    this.vy = Math.max(-28, this.vy - 22 * dt);
+    const nextFeet = this.feetY + this.vy * dt;
+    if (nextFeet <= this.groundY + 0.005) {
+      const impact = -this.vy;
+      if (impact > 3.2) {
+        this.vy = impact * 0.24;
+        this.y = this.groundY + NPC_BOTTOM_OFFSET + 0.02;
+      } else {
+        this.vy = 0;
+        this.y = this.groundY + NPC_BOTTOM_OFFSET;
+      }
+    } else {
+      this.y = nextFeet + NPC_BOTTOM_OFFSET;
+    }
+
+    this.body.setTranslation({ x: this.x, y: this.y, z: this.z }, true);
+    this.body.setNextKinematicTranslation({ x: this.x, y: this.y, z: this.z });
+    this.syncVisualPosition();
+    this.updateVisualAnimation(dt, 0);
+
+    // Trigger non-lethal getup once settled on ground
+    if (
+      !this.isLethalDeath &&
+      this.health > 0 &&
+      Math.hypot(this.vx, this.vz) < 0.45 &&
+      Math.abs(this.vy) < 0.45 &&
+      this.feetY <= this.groundY + 0.09
+    ) {
+      this.ragdollHoldTimer -= dt;
+      if (this.ragdollHoldTimer <= 0) {
+        this.startGetupRecovery();
+      }
+    }
+    return 'ragdoll';
+  }
+
+  private displaceRagdollSafe(dx: number, dz: number, physics: PhysicsWorld): void {
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.0005) return;
+    _rayOrigin.x = this.x;
+    _rayOrigin.y = this.feetY + 0.65;
+    _rayOrigin.z = this.z;
+    _rayDir.x = dx / dist;
+    _rayDir.y = 0;
+    _rayDir.z = dz / dist;
+    const hit = physics.castCapsuleShape(
+      _rayOrigin,
+      _rayDir,
+      0.32,
+      NPC_CAPSULE_RADIUS * 0.9,
+      dist + 0.04,
+      this.collider,
+      undefined,
+      true,
+    );
+    let mx = dx;
+    let mz = dz;
+    if (hit && Math.abs(hit.normalY) <= 0.55) {
+      const safe = Math.max(0, hit.timeOfImpact - 0.03);
+      mx = _rayDir.x * safe;
+      mz = _rayDir.z * safe;
+    }
+    const bound = WORLD_HALF_EXTENT - 6;
+    this.x = THREE.MathUtils.clamp(this.x + mx, -bound, bound);
+    this.z = THREE.MathUtils.clamp(this.z + mz, -bound, bound);
   }
 
   public triggerFlee(threatX: number, threatZ: number, line?: string): void {
@@ -698,7 +1066,7 @@ export class NPCEntity {
 
   public syncVisualPosition(): void {
     this.mesh.root.position.set(this.x, this.feetY, this.z);
-    if (this.state !== 'Incapacitated') {
+    if (this.state !== 'Incapacitated' || this.mesh.skeletal) {
       this.mesh.root.rotation.set(0, this.yaw, 0);
     }
   }
@@ -723,17 +1091,38 @@ export class NPCEntity {
     if (m.skeletal) {
       const sk = m.skeletal;
       if (this.state === 'RidingVehicle') {
+        sk.setPostMixerHook(null);
+        sk.setUpperBodyLayer(null, 0, 0.06);
         sk.setExpression('neutral');
         sk.playLocomotion('sit', 0.08, 1.0);
         sk.updateMixer(dt);
         return;
       }
-      if (this.state === 'Incapacitated') {
-        sk.setExpression('surprised');
-        sk.playLocomotion('death', 0.1, 1.0);
+      if (this.getupTimer > 0) {
+        sk.setPostMixerHook(null);
+        sk.setUpperBodyLayer(null, 0, 0.06);
+        sk.playLocomotion('idle', 0.12, 1.0);
         sk.updateMixer(dt);
         return;
       }
+      if (this.state === 'Incapacitated') {
+        sk.setExpression('surprised');
+        if (this.ragdollActive) {
+          sk.playLocomotion('idle', 0.08, 1.0);
+        } else {
+          sk.setPostMixerHook(null);
+          sk.playLocomotion('death', 0.1, 1.0);
+        }
+        sk.updateMixer(dt);
+        return;
+      }
+      if (this.npcBlockTimer > 0) {
+        this.npcBlockTimer = Math.max(0, this.npcBlockTimer - dt);
+        this.npcBlocking = this.npcBlockTimer > 0;
+      } else {
+        this.npcBlocking = false;
+      }
+      sk.setUpperBodyLayer(this.npcBlocking ? 'combat_block' : null, this.npcBlocking ? 1.0 : 0, 0.08);
       if (this.state === 'Sitting') {
         sk.setExpression('happy');
         sk.playLocomotion('sit', 0.16, 1.0);
@@ -757,7 +1146,7 @@ export class NPCEntity {
         m.cigaretteSmokeTip.scale.setScalar(pulse);
       }
       if (this.punchAnimTimer > 0.24) {
-        sk.triggerAction('melee_jab', { blendIn: 0.04, blendOut: 0.12 });
+        sk.triggerAction(this.meleeActionClip, { blendIn: 0.04, blendOut: 0.12 });
       }
       if (this.hitReactTimer > 0.28) {
         sk.setExpression('surprised');
@@ -1067,6 +1456,7 @@ export class NPCEntity {
   }
 
   public dispose(scene: THREE.Scene, physics: PhysicsWorld): void {
+    this.mesh.skeletal?.setPostMixerHook(null);
     scene.remove(this.mesh.root);
     this.mesh.dispose();
     physics.removeRigidBody(this.body, this.collider.handle);

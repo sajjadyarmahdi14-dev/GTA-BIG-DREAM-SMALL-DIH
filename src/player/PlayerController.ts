@@ -86,6 +86,14 @@ export class PlayerController {
   private aimingGunKind: 'pistol' | 'smg' | null = null;
   private seatedReturnPos: { x: number; y: number; z: number; yaw: number } | null = null;
   private punchCooldown = 0;
+  private blocking = false;
+  private dodgeTimer = 0;
+  private dodgeCooldown = 0;
+  private iFrameTimer = 0;
+  private attackCommitTimer = 0;
+  private comboStep = 0;
+  private comboResetTimer = 0;
+  private kickNextRight = false;
   private healthRegenDelay = 0;
   private currentSurface: SurfaceType = 'PLAZA';
   private lastMovementState: MovementState = 'IDLE';
@@ -163,6 +171,19 @@ export class PlayerController {
 
   public isAiming(): boolean {
     return this.aiming;
+  }
+
+  public setBlockState(blocking: boolean): void {
+    this.blocking = !this.inVehicle && this.deathTimer <= 0 && this.dodgeTimer <= 0 && blocking;
+    this.character.setBlockState(this.blocking);
+  }
+
+  public isBlocking(): boolean {
+    return this.blocking;
+  }
+
+  public isDodging(): boolean {
+    return this.dodgeTimer > 0;
   }
 
   public faceCameraImmediately(yaw: number): void {
@@ -245,6 +266,14 @@ export class PlayerController {
     this.stamina = 100;
     this.sprintExhausted = false;
     this.punchCooldown = 0;
+    this.blocking = false;
+    this.dodgeTimer = 0;
+    this.dodgeCooldown = 0;
+    this.iFrameTimer = 0;
+    this.attackCommitTimer = 0;
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
+    this.character.setBlockState(false);
     this.healthRegenDelay = 0;
     this.lastMovementState = 'IDLE';
     this.body.setTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, true);
@@ -280,39 +309,171 @@ export class PlayerController {
   }
 
   public tryStartPunch(weaponKind: 'fists' | 'bat' = 'fists'): boolean {
-    if (this.inVehicle || this.deathTimer > 0 || this.punchCooldown > 0) return false;
-    this.punchCooldown = weaponKind === 'bat' ? 0.5 : 0.36;
-    this.character.triggerPunch(weaponKind);
+    return this.tryStartMeleeAttack(weaponKind) !== null;
+  }
+
+  public tryStartMeleeAttack(
+    weaponKind: 'fists' | 'bat',
+    cameraYaw?: number,
+  ): 'jab' | 'cross' | 'hook' | 'uppercut' | 'body' | 'bat' | null {
+    if (this.inVehicle || this.deathTimer > 0 || this.punchCooldown > 0 || this.dodgeTimer > 0.08) {
+      return null;
+    }
+    this.setBlockState(false);
+    let kind: 'jab' | 'cross' | 'hook' | 'uppercut' | 'body' | 'bat' = 'bat';
+    if (weaponKind === 'bat') {
+      this.punchCooldown = 0.5;
+      this.attackCommitTimer = 0.24;
+    } else {
+      const sequence: Array<'jab' | 'cross' | 'hook' | 'body' | 'uppercut'> = [
+        'jab',
+        'cross',
+        'hook',
+        'body',
+        'uppercut',
+      ];
+      if (this.comboResetTimer <= 0) this.comboStep = 0;
+      kind = sequence[this.comboStep % sequence.length];
+      this.comboStep = (this.comboStep + 1) % sequence.length;
+      this.comboResetTimer = 0.98;
+      this.punchCooldown = kind === 'jab' ? 0.31 : 0.38;
+      this.attackCommitTimer = 0.2;
+    }
+
+    if (cameraYaw !== undefined && this.grounded) {
+      this.facingYaw = cameraYaw;
+    }
+    const stepImpulse = kind === 'bat' ? 2.2 : kind === 'jab' ? 1.55 : 2.35;
+    if (this.grounded) {
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, -Math.sin(this.facingYaw) * stepImpulse, 0.55);
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, -Math.cos(this.facingYaw) * stepImpulse, 0.55);
+    }
+
+    this.character.triggerMeleeAttack(kind);
+    this.audio.playPunchSwing();
+    return kind;
+  }
+
+  public tryStartKick(cameraYaw?: number): 'kick_l' | 'kick_r' | null {
+    if (
+      this.inVehicle ||
+      this.deathTimer > 0 ||
+      this.punchCooldown > 0 ||
+      this.dodgeTimer > 0.08 ||
+      !this.grounded ||
+      this.stamina < 8
+    ) {
+      return null;
+    }
+    this.setBlockState(false);
+    this.stamina = Math.max(0, this.stamina - 8);
+    const kind: 'kick_l' | 'kick_r' = this.kickNextRight ? 'kick_r' : 'kick_l';
+    this.kickNextRight = !this.kickNextRight;
+    this.punchCooldown = 0.48;
+    this.attackCommitTimer = 0.28;
+    if (cameraYaw !== undefined) this.facingYaw = cameraYaw;
+    this.vel.x = THREE.MathUtils.lerp(this.vel.x, -Math.sin(this.facingYaw) * 2.4, 0.6);
+    this.vel.z = THREE.MathUtils.lerp(this.vel.z, -Math.cos(this.facingYaw) * 2.4, 0.6);
+    this.character.triggerMeleeAttack(kind);
+    this.audio.playPunchSwing();
+    return kind;
+  }
+
+  public tryStartThrow(cameraYaw?: number): boolean {
+    if (this.inVehicle || this.deathTimer > 0 || this.dodgeTimer > 0.08) return false;
+    this.setBlockState(false);
+    if (cameraYaw !== undefined) this.facingYaw = cameraYaw;
+    this.punchCooldown = 0.45;
+    this.attackCommitTimer = 0.16;
+    this.character.triggerMeleeAttack('throw');
     this.audio.playPunchSwing();
     return true;
   }
 
+  public tryStartDodge(axes: { forward: number; right: number }, cameraYaw: number): boolean {
+    if (
+      this.inVehicle ||
+      this.deathTimer > 0 ||
+      !this.grounded ||
+      this.dodgeCooldown > 0 ||
+      this.dodgeTimer > 0 ||
+      this.stamina < 12
+    ) {
+      return false;
+    }
+    this.setBlockState(false);
+    this.stamina = Math.max(0, this.stamina - 12);
+    const dir: 'left' | 'right' | 'back' =
+      axes.right < -0.22 ? 'left' : axes.right > 0.22 ? 'right' : 'back';
+    const fwdX = -Math.sin(cameraYaw);
+    const fwdZ = -Math.cos(cameraYaw);
+    const rightX = Math.cos(cameraYaw);
+    const rightZ = -Math.sin(cameraYaw);
+    const dX = dir === 'left' ? -rightX : dir === 'right' ? rightX : -fwdX;
+    const dZ = dir === 'left' ? -rightZ : dir === 'right' ? rightZ : -fwdZ;
+
+    this.facingYaw = cameraYaw;
+    this.vel.x = dX * 7.8;
+    this.vel.z = dZ * 7.8;
+    this.dodgeTimer = 0.34;
+    this.dodgeCooldown = 0.56;
+    this.iFrameTimer = 0.28;
+    this.punchCooldown = Math.max(this.punchCooldown, 0.24);
+    this.character.triggerDodge(dir);
+    this.audio.playDodgeWhoosh();
+    return true;
+  }
+
   public takeDamage(amount: number, attackerX?: number, attackerZ?: number): boolean {
-    if (this.deathTimer > 0) return false;
-    this.health = Math.max(0, this.health - amount);
+    if (this.deathTimer > 0 || this.iFrameTimer > 0) return false;
+
+    let effAmount = amount;
+    let blocked = false;
+    if (this.blocking && !this.inVehicle && this.stamina > 2) {
+      let inFrontCone = true;
+      if (attackerX !== undefined && attackerZ !== undefined) {
+        const dx = attackerX - this.pos.x;
+        const dz = attackerZ - this.pos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const dot = (-Math.sin(this.facingYaw) * dx - Math.cos(this.facingYaw) * dz) / dist;
+        inFrontCone = dot > -0.22;
+      }
+      if (inFrontCone) {
+        blocked = true;
+        effAmount = Math.max(1, Math.round(amount * 0.22));
+        this.stamina = Math.max(0, this.stamina - 7);
+        this.audio.playBlockHit();
+      }
+    }
+
+    this.health = Math.max(0, this.health - effAmount);
     this.healthRegenDelay = 4.5;
-    this.onDamageTaken?.(amount, this.health);
+    this.onDamageTaken?.(effAmount, this.health);
 
     if (attackerX !== undefined && attackerZ !== undefined && !this.inVehicle) {
       const kx = this.pos.x - attackerX;
       const kz = this.pos.z - attackerZ;
       const len = Math.hypot(kx, kz) || 1;
-      const impulse = this.health <= 0 ? 5.2 : 4.2;
+      const impulse = this.health <= 0 ? 5.2 : blocked ? 1.5 : 4.2;
       this.vel.x += (kx / len) * impulse;
       this.vel.z += (kz / len) * impulse;
-      this.knockbackTimer = Math.max(this.knockbackTimer, 0.28);
+      this.knockbackTimer = Math.max(this.knockbackTimer, blocked ? 0.12 : 0.28);
     }
 
     if (this.health <= 0) {
       this.deathTimer = 1.55;
       this.aiming = false;
+      this.blocking = false;
+      this.character.setBlockState(false);
       this.character.setAimState(false, this.aimingGunKind);
       this.character.triggerDeath();
       return true;
     }
 
-    this.hitReactTimer = 0.28;
-    this.character.triggerHitReact();
+    if (!blocked) {
+      this.hitReactTimer = 0.28;
+      this.character.triggerHitReact(effAmount >= 22 ? 'heavy' : 'torso');
+    }
     return false;
   }
 
@@ -452,6 +613,11 @@ export class PlayerController {
     this.lastFootstepTriggerDt = dt;
 
     this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
+    this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    this.iFrameTimer = Math.max(0, this.iFrameTimer - dt);
+    this.attackCommitTimer = Math.max(0, this.attackCommitTimer - dt);
+    this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     this.hitReactTimer = Math.max(0, this.hitReactTimer - dt);
     this.knockbackTimer = Math.max(0, this.knockbackTimer - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
@@ -555,7 +721,13 @@ export class PlayerController {
     }
     this.wasMovingInput = hasMoveInput;
 
-    const canSprint = !this.sprintExhausted && this.stamina > 0 && !this.aiming;
+    const canSprint =
+      !this.sprintExhausted &&
+      this.stamina > 0 &&
+      !this.aiming &&
+      !this.blocking &&
+      this.dodgeTimer <= 0 &&
+      this.attackCommitTimer <= 0;
     const isSprinting = axes.sprint && hasMoveInput && canSprint;
     this.isSprintingActive = isSprinting;
 
@@ -573,7 +745,9 @@ export class PlayerController {
 
     let targetSpeed = 0;
     if (hasMoveInput) {
-      if (this.aiming) {
+      if (this.attackCommitTimer > 0) {
+        targetSpeed = WALK_SPEED * 0.65;
+      } else if (this.aiming || this.blocking) {
         targetSpeed =
           axes.forward < -0.3 ? BACK_SPEED : Math.abs(axes.right) > 0.4 ? STRAFE_SPEED : AIM_FWD_SPEED;
       } else if (isSprinting) {
@@ -587,7 +761,12 @@ export class PlayerController {
 
     // Coupled facing + momentum steering (eliminates sideways skating on turns!)
     const prevYaw = this.facingYaw;
-    if (this.knockbackTimer > 0) {
+    if (this.dodgeTimer > 0) {
+      const damp = Math.exp(-5.4 * dt);
+      this.vel.x *= damp;
+      this.vel.z *= damp;
+      this.facingYaw = lerpAngle(this.facingYaw, cameraYaw, 1 - Math.exp(-16 * dt));
+    } else if (this.knockbackTimer > 0) {
       // Staggered / car-struck knockback: preserve impulse while friction gradually catches up
       const decel = this.grounded ? KNOCKBACK_DECEL : AIR_ACCEL * 0.35;
       const damp = Math.exp(-decel * dt);
@@ -597,7 +776,7 @@ export class PlayerController {
         this.vel.x += moveX * 4.5 * dt;
         this.vel.z += moveZ * 4.5 * dt;
       }
-    } else if (this.aiming) {
+    } else if (this.aiming || this.blocking) {
       // Combat strafe mode: face camera aim cleanly & accelerate omnidirectionally
       this.facingYaw = lerpAngle(this.facingYaw, cameraYaw, 1 - Math.exp(-18 * dt));
       const rate = this.grounded ? (hasMoveInput ? 14.0 : 14.5) : AIR_ACCEL;
@@ -794,11 +973,15 @@ export class PlayerController {
 
     if (!this.grounded) {
       movementState = this.vel.y > 1.0 || this.jumpAnimTimer > 0 ? 'JUMP' : 'FALL';
+    } else if (this.dodgeTimer > 0) {
+      movementState = 'DODGE';
     } else if (this.hitReactTimer > 0 && this.knockbackTimer > 0.08) {
       movementState = 'HIT';
     } else if (this.landTimer > 0 && horizSpeed < 1.1) {
       movementState = 'LAND';
-    } else if (this.aiming && horizSpeed > 0.28) {
+    } else if (this.blocking && horizSpeed <= 0.28) {
+      movementState = 'BLOCK';
+    } else if ((this.aiming || this.blocking) && horizSpeed > 0.28) {
       const fx = -Math.sin(this.facingYaw);
       const fz = -Math.cos(this.facingYaw);
       const rx = Math.cos(this.facingYaw);

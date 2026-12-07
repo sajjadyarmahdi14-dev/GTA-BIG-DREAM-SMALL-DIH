@@ -10,11 +10,14 @@ import type { VehicleHandlingSpec } from './VehicleTypes.ts';
 export interface BuiltVehicleMesh {
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  frontCrumpleGroup: THREE.Group;
+  rearCrumpleGroup: THREE.Group;
   frontSteerPivots: [THREE.Group, THREE.Group];
   wheelSpinGroups: THREE.Group[];
   brakeLightMaterial: THREE.MeshStandardMaterial;
   policeRedMat?: THREE.MeshStandardMaterial;
   policeBlueMat?: THREE.MeshStandardMaterial;
+  applyWreckAppearance: (charred: boolean) => void;
   dispose: () => void;
 }
 
@@ -305,7 +308,10 @@ export class VehicleMeshBuilder {
   public build(spec: VehicleHandlingSpec, color: number, isPolice = false): BuiltVehicleMesh {
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
+    const frontCrumpleGroup = new THREE.Group();
+    const rearCrumpleGroup = new THREE.Group();
     root.add(bodyGroup);
+    bodyGroup.add(frontCrumpleGroup, rearCrumpleGroup);
 
     const paintMat = this.getPaintMaterial(isPolice ? 0x161b24 : color);
     const doorWhiteMat = isPolice ? this.getPaintMaterial(0xf1f3f6) : paintMat;
@@ -340,10 +346,10 @@ export class VehicleMeshBuilder {
       // Side mirrors
       this.addBox(bodyGroup, 0.16, 0.11, 0.18, -w / 2 - 0.04, clearance + 0.64, -0.68, this.darkTrimMat, false);
       this.addBox(bodyGroup, 0.16, 0.11, 0.18, w / 2 + 0.04, clearance + 0.64, -0.68, this.darkTrimMat, false);
-      // Bumpers & grille
-      this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, -l / 2 + 0.04, isPolice ? this.darkTrimMat : this.chromeMat);
-      this.addBox(bodyGroup, w, 0.18, 0.22, 0, clearance + 0.14, l / 2 - 0.04, this.chromeMat);
-      this.addBox(bodyGroup, w * 0.46, 0.22, 0.08, 0, clearance + 0.36, -l / 2 + 0.04, this.darkTrimMat, false);
+      // Bumpers & grille inside deformable front/rear crumple groups
+      this.addBox(frontCrumpleGroup, w, 0.18, 0.22, 0, clearance + 0.14, -l / 2 + 0.04, isPolice ? this.darkTrimMat : this.chromeMat);
+      this.addBox(rearCrumpleGroup, w, 0.18, 0.22, 0, clearance + 0.14, l / 2 - 0.04, this.chromeMat);
+      this.addBox(frontCrumpleGroup, w * 0.46, 0.22, 0.08, 0, clearance + 0.36, -l / 2 + 0.04, this.darkTrimMat, false);
       if (spec.kind === 'taxi') {
         this.addBox(bodyGroup, 0.52, 0.18, 0.24, 0, clearance + 1.12, 0.02, this.taxiSignMat, false);
       }
@@ -371,8 +377,8 @@ export class VehicleMeshBuilder {
       // Low aerodynamic chassis
       this.addBox(bodyGroup, w - 0.04, 0.45, l - 0.1, 0, clearance + 0.23, 0, paintMat);
       // Front splitter & rear diffuser
-      this.addBox(bodyGroup, w + 0.04, 0.09, 0.32, 0, clearance + 0.06, -l / 2 + 0.1, this.darkTrimMat);
-      this.addBox(bodyGroup, w - 0.14, 0.14, 0.28, 0, clearance + 0.1, l / 2 - 0.08, this.darkTrimMat);
+      this.addBox(frontCrumpleGroup, w + 0.04, 0.09, 0.32, 0, clearance + 0.06, -l / 2 + 0.1, this.darkTrimMat);
+      this.addBox(rearCrumpleGroup, w - 0.14, 0.14, 0.28, 0, clearance + 0.1, l / 2 - 0.08, this.darkTrimMat);
       // Racing hood scoop / vent
       this.addBox(bodyGroup, 0.64, 0.08, 0.95, 0, clearance + 0.47, -1.15, this.darkTrimMat, false);
       // Swept fastback open-interior tapered cabin
@@ -396,7 +402,7 @@ export class VehicleMeshBuilder {
       this.addBox(bodyGroup, 1.44, 0.06, 0.12, 0, clearance + 1.29, -0.35, this.darkTrimMat, false);
       this.addBox(bodyGroup, 1.44, 0.06, 0.12, 0, clearance + 1.29, 1.15, this.darkTrimMat, false);
       // Front bull bar + tailgate spare wheel
-      this.addBox(bodyGroup, w * 0.58, 0.28, 0.16, 0, clearance + 0.34, -l / 2 - 0.02, this.chromeMat);
+      this.addBox(frontCrumpleGroup, w * 0.58, 0.28, 0.16, 0, clearance + 0.34, -l / 2 - 0.02, this.chromeMat);
       const spare = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 14)),
         this.darkTrimMat,
@@ -408,8 +414,8 @@ export class VehicleMeshBuilder {
     } else if (spec.kind === 'truck') {
       // Heavy Industrial Box Freight Truck
       this.addBox(bodyGroup, w - 0.12, 0.48, l - 0.12, 0, clearance + 0.24, 0, this.darkTrimMat);
-      this.addBox(bodyGroup, w - 0.06, 0.2, 0.26, 0, clearance + 0.14, -l / 2 + 0.06, this.chromeMat);
-      this.addBox(bodyGroup, w - 0.06, 0.22, 0.28, 0, clearance + 0.16, l / 2 - 0.06, this.darkTrimMat);
+      this.addBox(frontCrumpleGroup, w - 0.06, 0.2, 0.26, 0, clearance + 0.14, -l / 2 + 0.06, this.chromeMat);
+      this.addBox(rearCrumpleGroup, w - 0.06, 0.22, 0.28, 0, clearance + 0.16, l / 2 - 0.06, this.darkTrimMat);
       // Forward painted cab
       this.addBox(bodyGroup, w - 0.16, 0.85, 1.85, 0, clearance + 0.85, -l / 2 + 1.02, paintMat);
       this.addOpenCabin(bodyGroup, w - 0.16, -l / 2 + 1.1, 1.65, clearance + 1.25, 0.56, paintMat);
@@ -427,8 +433,8 @@ export class VehicleMeshBuilder {
     } else {
       // Pickup truck: front cab + recessed rear cargo bed
       this.addBox(bodyGroup, w - 0.06, 0.56, l - 0.14, 0, clearance + 0.28, 0, paintMat);
-      this.addBox(bodyGroup, w, 0.18, 0.24, 0, clearance + 0.12, -l / 2 + 0.04, this.chromeMat);
-      this.addBox(bodyGroup, w, 0.18, 0.24, 0, clearance + 0.12, l / 2 - 0.04, this.chromeMat);
+      this.addBox(frontCrumpleGroup, w, 0.18, 0.24, 0, clearance + 0.12, -l / 2 + 0.04, this.chromeMat);
+      this.addBox(rearCrumpleGroup, w, 0.18, 0.24, 0, clearance + 0.12, l / 2 - 0.04, this.chromeMat);
       // 2-seat open cab
       this.addOpenCabin(bodyGroup, w, -0.45, 1.56, clearance + 0.56, 0.54, paintMat);
       this.addBox(bodyGroup, w - 0.26, 0.42, 0.42, 0, clearance + 0.79, -1.24, this.glassMat, false, -0.34);
@@ -489,7 +495,16 @@ export class VehicleMeshBuilder {
     root.add(rrSpin);
 
     const localGeos: THREE.BufferGeometry[] = [];
-    batchOpaquePivotToVertexColors(bodyGroup, this.bodyVertexMat, {
+    const perVehicleMat = this.bodyVertexMat.clone();
+    batchOpaquePivotToVertexColors(frontCrumpleGroup, perVehicleMat, {
+      castShadow: true,
+      outMergedGeometries: localGeos,
+    });
+    batchOpaquePivotToVertexColors(rearCrumpleGroup, perVehicleMat, {
+      castShadow: true,
+      outMergedGeometries: localGeos,
+    });
+    batchOpaquePivotToVertexColors(bodyGroup, perVehicleMat, {
       castShadow: true,
       outMergedGeometries: localGeos,
     });
@@ -502,13 +517,21 @@ export class VehicleMeshBuilder {
     return {
       root,
       bodyGroup,
+      frontCrumpleGroup,
+      rearCrumpleGroup,
       frontSteerPivots: [flPivot, frPivot],
       wheelSpinGroups: [flSpin, frSpin, rlSpin, rrSpin],
       brakeLightMaterial,
       policeRedMat,
       policeBlueMat,
+      applyWreckAppearance: (charred: boolean) => {
+        perVehicleMat.color.setHex(charred ? 0x2a2725 : 0xffffff);
+        perVehicleMat.roughness = charred ? 0.92 : 0.42;
+        perVehicleMat.metalness = charred ? 0.1 : 0.28;
+      },
       dispose: () => {
         for (const g of localGeos) g.dispose();
+        perVehicleMat.dispose();
         brakeLightMaterial.dispose();
         policeRedMat?.dispose();
         policeBlueMat?.dispose();
