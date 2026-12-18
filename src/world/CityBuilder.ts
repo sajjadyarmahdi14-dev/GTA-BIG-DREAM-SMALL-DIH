@@ -1594,7 +1594,7 @@ export class CityBuilder {
         map: signTex,
         emissive: 0xffffff,
         emissiveMap: signTex,
-        emissiveIntensity: 0.72,
+        emissiveIntensity: 1.08,
         roughness: 0.3,
       }),
     );
@@ -1624,6 +1624,38 @@ export class CityBuilder {
     innerMat.position.set(0, 0.018, 0.95);
     group.add(innerMat);
 
+    // Bright street-visible entrance beacon ring & translucent light column so shops are unmistakable
+    const beaconRing = new THREE.Mesh(
+      this.trackGeo(new THREE.RingGeometry(0.95, 1.32, 24)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: b.signColor,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+    );
+    beaconRing.rotation.x = -Math.PI * 0.5;
+    beaconRing.position.set(0, 0.05, 1.65);
+    group.add(beaconRing);
+
+    const beaconPillar = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.92, 1.15, 3.4, 16, 1, true)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: b.signColor,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+    );
+    beaconPillar.position.set(0, 1.72, 1.65);
+    group.add(beaconPillar);
+
     this.rootGroup.add(group);
   }
 
@@ -1645,16 +1677,37 @@ export class CityBuilder {
     cabinet.castShadow = true;
     group.add(cabinet);
 
-    const glassFront = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.84, 1.15, 0.08)),
-      this.neonCyanMat,
-    );
-    glassFront.position.set(-0.08, 1.25, -0.42);
-    group.add(glassFront);
+    // Detailed vending cabinet trim + illuminated drink showcase on both front/back for visibility from any angle
+    const trimCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.2, 0.14, 0.9)), this.darkMetalMat);
+    trimCap.position.set(0, 2.06, 0);
+    group.add(trimCap);
 
-    const slot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.7, 0.24, 0.1)), this.darkMetalMat);
-    slot.position.set(-0.08, 0.42, -0.43);
-    group.add(slot);
+    const basePlinth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.14, 0.88)), this.darkMetalMat);
+    basePlinth.position.set(0, 0.07, 0);
+    group.add(basePlinth);
+
+    for (const zSign of [-1, 1] as const) {
+      const glassFront = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.76, 1.12, 0.06)),
+        this.neonCyanMat,
+      );
+      glassFront.position.set(-0.1, 1.28, zSign * 0.42);
+      group.add(glassFront);
+
+      const keypad = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.18, 0.44, 0.08)),
+        this.darkMetalMat,
+      );
+      keypad.position.set(0.4, 1.26, zSign * 0.42);
+      group.add(keypad);
+
+      const slot = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.74, 0.26, 0.09)),
+        this.darkMetalMat,
+      );
+      slot.position.set(-0.08, 0.42, zSign * 0.43);
+      group.add(slot);
+    }
 
     this.rootGroup.add(group);
     this.physics.addStaticBox({
@@ -1671,28 +1724,62 @@ export class CityBuilder {
   }
 
   private buildHorizonSkyline(): void {
-    // Lightweight distant skyline ring (visual-only, zero colliders, auto-batched for mobile FPS)
-    const count = 32;
-    const baseRadius = 468;
-    const palette = [0x6f7f96, 0x5c6d84, 0x7a889b, 0x4f5f75, 0x8792a1];
+    // Textured distant perimeter buildings using real window facades (never flat untextured shadows!)
+    const count = 24;
+    const baseRadius = 415;
+    const facadeMats = [
+      this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: this.textures.glassFacade,
+          emissive: 0xffe0a8,
+          emissiveMap: this.textures.glassEmissive,
+          emissiveIntensity: 0.45,
+          roughness: 0.45,
+          metalness: 0.25,
+        }),
+      ),
+      this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: this.textures.stuccoFacade,
+          emissive: 0xffd596,
+          emissiveMap: this.textures.stuccoEmissive,
+          emissiveIntensity: 0.42,
+          roughness: 0.78,
+          metalness: 0.05,
+        }),
+      ),
+      this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: this.textures.brickFacade,
+          emissive: 0xffcf88,
+          emissiveMap: this.textures.brickEmissive,
+          emissiveIntensity: 0.4,
+          roughness: 0.82,
+          metalness: 0.05,
+        }),
+      ),
+    ];
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2;
       const hash = Math.abs(Math.sin(i * 12.9898 + 78.233));
-      const r = baseRadius + (hash * 42);
+      const r = baseRadius + hash * 28;
       const x = Math.cos(angle) * r;
       const z = Math.sin(angle) * r;
-      const w = 24 + (hash * 22);
-      const d = 22 + (((i * 7) % 11) * 1.9);
-      const h = 38 + (Math.abs(Math.cos(i * 3.17)) * 74);
-      const mat = this.getTintMat(palette[i % palette.length], 0.88, 0.14);
+      const w = 20 + hash * 16;
+      const d = 18 + ((i * 7) % 11) * 1.4;
+      const h = 22 + Math.abs(Math.cos(i * 3.17)) * 28;
+      const mat = facadeMats[i % facadeMats.length];
 
-      this.addVisualBoxOnly(x, -0.5, z, w, h, d, mat, false, false);
-      if (i % 2 === 0) {
-        this.addVisualBoxOnly(x, h - 0.5, z, w * 0.62, 10 + (hash * 12), d * 0.62, mat, false, false);
-      }
-      if (i % 4 === 0) {
-        this.addVisualBoxOnly(x, h + 9.5, z, 0.9, 14, 0.9, this.darkMetalMat, false, false);
-      }
+      const geo = this.trackGeo(new THREE.BoxGeometry(w, h, d));
+      this.scaleBoxUVsForWorldSize(geo, w, h, d, 12, 12);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, h * 0.5 - 0.2, z);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      this.rootGroup.add(mesh);
+
+      // Subtle roof trim cap
+      this.addVisualBoxOnly(x, h - 0.2, z, w + 0.5, 0.8, d + 0.5, this.darkMetalMat, false, false);
     }
   }
 

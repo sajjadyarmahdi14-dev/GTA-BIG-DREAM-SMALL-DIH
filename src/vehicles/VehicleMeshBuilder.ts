@@ -339,8 +339,14 @@ export class VehicleMeshBuilder {
         // Side dark cab stripe
         this.addBox(bodyGroup, w - 0.01, 0.14, l * 0.62, 0, clearance + 0.34, 0.05, this.darkTrimMat, false);
       }
-      this.addBox(bodyGroup, w - 0.2, 0.16, 1.35, 0, clearance + 0.6, -1.25, paintMat);
-      this.addBox(bodyGroup, w - 0.22, 0.12, 1.05, 0, clearance + 0.58, 1.45, paintMat);
+      // Sloped aerodynamic hood & sculpted trunk decklid
+      this.addBox(bodyGroup, w - 0.18, 0.14, 1.38, 0, clearance + 0.58, -1.26, paintMat, true, 0.085);
+      this.addBox(bodyGroup, w - 0.2, 0.12, 1.06, 0, clearance + 0.57, 1.44, paintMat, true, -0.055);
+      // Side rocker skirts & subtle trunk lip spoiler for sleeker non-boxy profile
+      this.addBox(bodyGroup, w + 0.04, 0.09, l * 0.54, 0, clearance + 0.07, 0.04, this.darkTrimMat, false);
+      this.addBox(bodyGroup, w - 0.26, 0.06, 0.16, 0, clearance + 0.65, l / 2 - 0.16, this.darkTrimMat, false);
+      // Recessed rear license plate backing
+      this.addBox(rearCrumpleGroup, 0.44, 0.15, 0.05, 0, clearance + 0.34, l / 2 - 0.02, this.chromeMat, false);
       // Open-interior tapered cabin greenhouse & crisp mirror caps
       this.addOpenCabin(bodyGroup, w, 0.1, 1.98, clearance + 0.55, 0.47, isPolice ? doorWhiteMat : paintMat, 0.7, 0.82);
       // Side mirrors

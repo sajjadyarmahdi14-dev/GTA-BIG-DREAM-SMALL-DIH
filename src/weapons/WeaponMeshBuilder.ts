@@ -66,22 +66,21 @@ export class WeaponMeshBuilder {
         this.trackGeo(new THREE.CylinderGeometry(0.036, 0.017, 0.76, 8)),
         this.metalSilverMat,
       );
-      shaft.position.set(0, 0.3, -0.04);
-      shaft.rotation.x = -0.35;
+      shaft.position.set(0, 0.34, 0);
       const grip = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.02, 0.021, 0.22, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.021, 0.022, 0.22, 8)),
         this.gripMat,
       );
-      grip.position.set(0, 0.02, 0.05);
-      grip.rotation.x = -0.35;
+      grip.position.set(0, 0.02, 0);
       const band = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.038, 0.034, 0.06, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.039, 0.035, 0.065, 8)),
         this.woodMat,
       );
-      band.position.set(0, 0.44, -0.09);
-      band.rotation.x = -0.35;
+      band.position.set(0, 0.5, 0);
       group.add(shaft, grip, band);
-      group.rotation.x = Math.PI * 0.48;
+      // Natural forward/upward ready grip in right hand
+      group.position.set(0.01, -0.02, -0.03);
+      group.rotation.set(-0.42, 0.08, -0.18);
       return { group, muzzleFlash: null, muzzleLocalPos };
     }
 
@@ -119,8 +118,8 @@ export class WeaponMeshBuilder {
 
       group.add(slide, frame, grip, barrel, muzzleFlash);
       // Orient forward -Z when handR arm aims forward
-      group.rotation.x = -Math.PI * 0.46;
-      group.position.set(0, -0.02, -0.02);
+      group.rotation.set(-Math.PI * 0.48, 0.04, 0);
+      group.position.set(0.01, -0.015, -0.04);
       return { group, muzzleFlash, muzzleLocalPos };
     }
 
@@ -163,8 +162,8 @@ export class WeaponMeshBuilder {
       muzzleLocalPos.set(0, 0.038, -0.45);
 
       group.add(receiver, shroud, barrel, grip, mag, muzzleFlash);
-      group.rotation.x = -Math.PI * 0.46;
-      group.position.set(0, -0.02, -0.02);
+      group.rotation.set(-Math.PI * 0.48, 0.04, 0);
+      group.position.set(0.01, -0.015, -0.04);
       return { group, muzzleFlash, muzzleLocalPos };
     }
 

@@ -151,7 +151,7 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xdab283, 0.0041);
+    this.scene.fog = new THREE.FogExp2(0xc8b49c, 0.0029);
 
     this.sunLight = new THREE.DirectionalLight(0xffe1b0, 2.2);
     this.input = new InputManager(canvas);
@@ -1415,7 +1415,7 @@ export class Game {
     this.npcManager.setExteriorHidden(false);
     this.skyDome.mesh.visible = true;
     this.scene.background = null;
-    this.scene.fog = new THREE.FogExp2(0xdab283, 0.0041);
+    this.scene.fog = new THREE.FogExp2(0xc8b49c, 0.0029);
     this.applyQuality(this.settingsManager.get().quality);
     this.timeOfDay.update(
       0,

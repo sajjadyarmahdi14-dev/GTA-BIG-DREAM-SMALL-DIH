@@ -9,16 +9,23 @@ export class MagicHUD {
   private cdOverlays = new Map<SpellId, HTMLDivElement>();
   private onSelect: (id: SpellId) => void;
   private onCast: () => void;
+  private isTouch = false;
 
   constructor(opts: { onSelect: (id: SpellId) => void; onCast: () => void }) {
     this.onSelect = opts.onSelect;
     this.onCast = opts.onCast;
+    this.isTouch =
+      typeof navigator !== 'undefined' &&
+      ((navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window);
 
     this.injectStyles();
 
     this.root = document.createElement('div');
     this.root.id = 'magic-hud';
     this.root.className = 'magic-hud';
+    if (this.isTouch) {
+      this.root.classList.add('is-touch');
+    }
 
     const manaRow = document.createElement('div');
     manaRow.className = 'magic-mana-row';
@@ -77,7 +84,7 @@ export class MagicHUD {
     this.castBtn = document.createElement('button');
     this.castBtn.type = 'button';
     this.castBtn.className = 'magic-cast-btn';
-    this.castBtn.textContent = 'CAST (G)';
+    this.castBtn.textContent = this.isTouch ? 'CAST' : 'CAST (G)';
     this.castBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.onCast();
@@ -92,7 +99,16 @@ export class MagicHUD {
     this.root.style.display = visible ? 'flex' : 'none';
   }
 
+  public setDriving(driving: boolean): void {
+    this.root.classList.toggle('is-driving', driving);
+  }
+
   public update(snapshot: SpellHudSnapshot): void {
+    const touchLayout =
+      this.isTouch || document.body.classList.contains('touch-layout');
+    this.root.classList.toggle('is-touch', touchLayout);
+    this.castBtn.textContent = touchLayout ? 'CAST' : 'CAST (G)';
+
     const pct = Math.max(0, Math.min(100, (snapshot.mana / snapshot.maxMana) * 100));
     this.manaFill.style.width = `${pct.toFixed(1)}%`;
     this.manaLabel.textContent = `${Math.floor(snapshot.mana)}`;
@@ -117,38 +133,48 @@ export class MagicHUD {
   }
 
   private injectStyles(): void {
-    if (document.getElementById('magic-hud-styles')) return;
+    const existing = document.getElementById('magic-hud-styles');
+    if (existing) existing.remove();
     const style = document.createElement('style');
     style.id = 'magic-hud-styles';
     style.textContent = `
       .magic-hud {
         position: fixed;
         left: 50%;
-        bottom: 14px;
+        bottom: 12px;
         transform: translateX(-50%);
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         z-index: 42;
         pointer-events: none;
         user-select: none;
         -webkit-user-select: none;
       }
+      .magic-hud.is-touch {
+        bottom: max(6px, env(safe-area-inset-bottom));
+        gap: 4px;
+        transform: translateX(-50%) scale(0.84);
+        transform-origin: bottom center;
+      }
+      .magic-hud.is-touch.is-driving {
+        bottom: max(6px, env(safe-area-inset-bottom));
+        transform: translateX(-50%) scale(0.78);
+      }
       .magic-mana-row {
         display: flex;
         align-items: center;
-        gap: 8px;
-        width: 220px;
-        padding: 3px 8px;
+        gap: 6px;
+        width: 184px;
+        padding: 2px 7px;
         border-radius: 999px;
-        background: rgba(10, 14, 24, 0.72);
-        border: 1px solid rgba(114, 212, 255, 0.35);
-        backdrop-filter: blur(6px);
+        background: rgba(10, 14, 24, 0.76);
+        border: 1px solid rgba(114, 212, 255, 0.38);
       }
       .magic-mana-track {
         flex: 1;
-        height: 6px;
+        height: 5px;
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.14);
         overflow: hidden;
@@ -162,25 +188,25 @@ export class MagicHUD {
       }
       .magic-mana-label {
         font-family: ui-monospace, SFMono-Regular, monospace;
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 700;
         color: #9be4ff;
-        min-width: 26px;
+        min-width: 24px;
         text-align: right;
       }
       .magic-spell-bar {
         display: flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         pointer-events: auto;
       }
       .magic-spell-btn {
         position: relative;
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
         border: 1.5px solid rgba(255, 255, 255, 0.22);
-        background: rgba(12, 16, 26, 0.78);
+        background: rgba(12, 16, 26, 0.8);
         color: #fff;
         display: flex;
         align-items: center;
@@ -193,14 +219,14 @@ export class MagicHUD {
       }
       .magic-spell-btn.active {
         border-color: var(--spell-accent, #62d2ff);
-        box-shadow: 0 0 12px var(--spell-accent, #62d2ff);
+        box-shadow: 0 0 10px var(--spell-accent, #62d2ff);
         transform: translateY(-2px) scale(1.06);
       }
       .magic-spell-btn.low-mana {
-        opacity: 0.5;
+        opacity: 0.45;
       }
       .magic-spell-glyph {
-        font-size: 17px;
+        font-size: 16px;
         line-height: 1;
         z-index: 2;
       }
@@ -213,21 +239,25 @@ export class MagicHUD {
         color: rgba(255, 255, 255, 0.72);
         z-index: 2;
       }
+      .magic-hud.is-touch .magic-spell-key,
+      body.touch-layout .magic-spell-key {
+        display: none;
+      }
       .magic-spell-cd {
         position: absolute;
         left: 0;
         right: 0;
         bottom: 0;
         height: 0%;
-        background: rgba(8, 12, 22, 0.74);
+        background: rgba(8, 12, 22, 0.76);
         z-index: 1;
       }
       .magic-cast-btn {
-        height: 38px;
-        padding: 0 12px;
-        border-radius: 10px;
+        height: 34px;
+        padding: 0 10px;
+        border-radius: 9px;
         border: 1.5px solid var(--spell-accent, #62d2ff);
-        background: rgba(16, 22, 34, 0.85);
+        background: rgba(16, 22, 34, 0.88);
         color: #e9f6ff;
         font-size: 11px;
         font-weight: 800;
@@ -237,14 +267,6 @@ export class MagicHUD {
       }
       .magic-cast-btn.ready {
         box-shadow: 0 0 10px rgba(98, 210, 255, 0.45);
-      }
-      @media (max-width: 720px) {
-        .magic-hud {
-          top: 10px;
-          bottom: auto;
-          transform: translateX(-50%) scale(0.88);
-          transform-origin: top center;
-        }
       }
     `;
     document.head.appendChild(style);

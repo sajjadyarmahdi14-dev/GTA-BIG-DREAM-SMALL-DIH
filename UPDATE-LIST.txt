@@ -1,21 +1,12 @@
-Jelly City — Cumulative Phase 14 Upgrade Package (Full)
-Base commit: fbf4e67 (Phase 13)
-Branch: feat/phase14-magic-coop-visuals
+Jelly City — Phase 15 Overhaul (Fixes from Real Android APK Screenshots)
+Base commit: 80be4a8 (feat/phase14-magic-coop-visuals)
 
-MODIFIED:
-- package.json
-- src/camera/ThirdPersonCamera.ts
-- src/characters/CharacterGeometryLib.ts
-- src/core/Game.ts
-- src/vehicles/VehicleMeshBuilder.ts
-- src/world/CityBuilder.ts
-- src/world/TextureFactory.ts
-
-NEW:
-- server/coop-relay.mjs
-- src/core/EventBus.ts
-- src/magic/MagicSystem.ts
-- src/magic/SpellTypes.ts
-- src/net/CoopClient.ts
-- src/net/CoopProtocol.ts
-- src/ui/MagicHUD.ts
+MODIFIED (8 files — upload at exact relative paths in GitHub):
+- src/core/Game.ts (pass driving state to MagicHUD + crisper atmosphere fog)
+- src/interiors/InteriorManager.ts (expanded shop door prompt distance 2.65m -> 4.2m)
+- src/styles/main.css (moved touch speedometer out of bottom-center to top-right below HP!)
+- src/ui/MagicHUD.ts (compact mobile bar, hide desktop (G)/6-0 keys on touch, zero speedometer overlap)
+- src/vehicles/VehicleMeshBuilder.ts (sloped hood/trunk, rocker skirts, rear spoiler lip, license plate)
+- src/vehicles/VehiclePhysics.ts (clamped dt + exponential damping for jitter-free mobile driving)
+- src/weapons/WeaponMeshBuilder.ts (fixed bat/pistol/SMG hand grip & forward orientation)
+- src/world/CityBuilder.ts (replaced flat shadow skyline slabs with lit window-textured towers, added bright glowing shop entrance beacon rings & pillars, upgraded vending machines on both sides)

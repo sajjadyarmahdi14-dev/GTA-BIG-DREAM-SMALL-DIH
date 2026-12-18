@@ -501,7 +501,7 @@ export class InteriorManager {
     let bestDoorDist = Infinity;
     for (const b of ENTERABLE_BUILDINGS) {
       const d = Math.hypot(px - b.doorX, pz - b.doorZ);
-      if (d <= 2.65 && Math.abs(py - b.doorY) < 2.0 && d < bestDoorDist) {
+      if (d <= 4.2 && Math.abs(py - b.doorY) < 2.2 && d < bestDoorDist) {
         bestDoorDist = d;
         bestDoor = {
           kind: 'enter_building',

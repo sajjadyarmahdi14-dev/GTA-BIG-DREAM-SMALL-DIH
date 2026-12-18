@@ -741,31 +741,34 @@ body.touch-layout .hud-coords {
 }
 
 body.touch-layout .driving-hud {
-  top: auto;
-  left: 50%;
-  right: auto;
-  bottom: max(14px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  width: 172px;
-  padding: 6px 10px;
+  top: calc(max(10px, env(safe-area-inset-top)) + 92px);
+  left: auto;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: auto;
+  transform: none;
+  width: 146px;
+  padding: 5px 8px;
+  background: rgba(11, 15, 22, 0.78);
+  border-width: 1.5px;
 }
 
 body.touch-layout.touch-portrait .driving-hud {
-  bottom: 124px;
-  width: 158px;
+  top: calc(max(10px, env(safe-area-inset-top)) + 104px);
+  right: 10px;
+  width: 138px;
 }
 
 body.touch-layout .speedo-main {
-  height: 60px;
+  height: 46px;
 }
 
 body.touch-layout .speedo-ring {
-  width: 104px;
-  height: 60px;
+  width: 86px;
+  height: 46px;
 }
 
 body.touch-layout .speedo-kmh {
-  font-size: 24px;
+  font-size: 20px;
 }
 
 body.touch-layout .interaction-prompt {

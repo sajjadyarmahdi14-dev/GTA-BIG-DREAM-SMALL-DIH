@@ -67,6 +67,7 @@ export function stepVehiclePhysics(
       : onVehicleBumpOrContext ?? {};
 
   const spec = vehicle.spec;
+  dt = Math.min(Math.max(dt, 0.001), 0.045);
 
   // Wrecked cars coast to a halt with dead engines and brakes locked
   const effectiveInput: DrivingInput = vehicle.wrecked
@@ -138,7 +139,7 @@ export function stepVehiclePhysics(
   }
 
   const targetSteer = effectiveInput.steer * spec.maxSteerAngle;
-  vehicle.steerAngle = THREE.MathUtils.lerp(vehicle.steerAngle, targetSteer, Math.min(1, dt * 11));
+  vehicle.steerAngle = THREE.MathUtils.lerp(vehicle.steerAngle, targetSteer, 1 - Math.exp(-11 * dt));
 
   const absSpeed = Math.abs(forwardSpeed);
   const minMoveFactor = Math.min(1, absSpeed / 2.0);
@@ -453,8 +454,8 @@ export function stepVehiclePhysics(
       ? THREE.MathUtils.clamp(Math.atan2(leftAvg / leftCnt - rightAvg / rightCnt, spec.trackWidth * 0.9), -0.25, 0.25)
       : 0;
 
-  vehicle.terrainPitch = THREE.MathUtils.lerp(vehicle.terrainPitch, targetTerrainPitch, Math.min(1, dt * 12));
-  vehicle.terrainRoll = THREE.MathUtils.lerp(vehicle.terrainRoll, targetTerrainRoll, Math.min(1, dt * 12));
+  vehicle.terrainPitch = THREE.MathUtils.lerp(vehicle.terrainPitch, targetTerrainPitch, 1 - Math.exp(-12 * dt));
+  vehicle.terrainRoll = THREE.MathUtils.lerp(vehicle.terrainRoll, targetTerrainRoll, 1 - Math.exp(-12 * dt));
 
   const prevVehicleY = vehicle.y;
   if (vehicle.y > targetGroundY + 0.06) {
@@ -462,7 +463,7 @@ export function stepVehiclePhysics(
     vehicle.y = Math.max(targetGroundY, vehicle.y + vehicle.velY * dt);
   } else {
     vehicle.velY = 0;
-    vehicle.y = THREE.MathUtils.lerp(vehicle.y, targetGroundY, Math.min(1, dt * 18));
+    vehicle.y = THREE.MathUtils.lerp(vehicle.y, targetGroundY, 1 - Math.exp(-16 * dt));
   }
   const dyGround = vehicle.y - prevVehicleY;
   if (Math.abs(dyGround) > 0.01) {
