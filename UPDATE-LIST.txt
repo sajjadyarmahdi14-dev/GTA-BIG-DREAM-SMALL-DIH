@@ -1,0 +1,21 @@
+Jelly City — Cumulative Phase 14 Upgrade Package (Full)
+Base commit: fbf4e67 (Phase 13)
+Branch: feat/phase14-magic-coop-visuals
+
+MODIFIED:
+- package.json
+- src/camera/ThirdPersonCamera.ts
+- src/characters/CharacterGeometryLib.ts
+- src/core/Game.ts
+- src/vehicles/VehicleMeshBuilder.ts
+- src/world/CityBuilder.ts
+- src/world/TextureFactory.ts
+
+NEW:
+- server/coop-relay.mjs
+- src/core/EventBus.ts
+- src/magic/MagicSystem.ts
+- src/magic/SpellTypes.ts
+- src/net/CoopClient.ts
+- src/net/CoopProtocol.ts
+- src/ui/MagicHUD.ts

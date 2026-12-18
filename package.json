@@ -2,6 +2,9 @@
   "name": "gta-big-dream-small-dih",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "description": "Playable third-person open-world 3D browser game built with Three.js, TypeScript, Vite, and Rapier.",
   "type": "module",
   "scripts": {

@@ -195,7 +195,7 @@ export interface LoftRing {
 /**
  * Generates an indexed stylized lofted geometry from cross-sectional superellipse rings.
  */
-export function createLoftedGeometry(rings: LoftRing[], radialSegs = 10, capBottom = true, capTop = true): THREE.BufferGeometry {
+export function createLoftedGeometry(rings: LoftRing[], radialSegs = 14, capBottom = true, capTop = true): THREE.BufferGeometry {
   const cols = radialSegs;
   const ringCount = rings.length;
   const vertsPerRing = cols + 1;
@@ -677,8 +677,8 @@ export class CharacterLibrary {
   constructor() {
     this.vertexBodyMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.68,
-      metalness: 0.05,
+      roughness: 0.58,
+      metalness: 0.06,
     });
     this.trackedDisposables.push(this.vertexBodyMat);
   }
@@ -699,7 +699,7 @@ export class CharacterLibrary {
     );
   }
 
-  public colorMat(color: number, roughness = 0.78, metalness = 0.05): THREE.MeshStandardMaterial {
+  public colorMat(color: number, roughness = 0.66, metalness = 0.08): THREE.MeshStandardMaterial {
     const key = `col:${color}:${roughness.toFixed(2)}:${metalness.toFixed(2)}`;
     let m = this.mats.get(key) as THREE.MeshStandardMaterial | undefined;
     if (!m) {
@@ -822,8 +822,8 @@ export class CharacterLibrary {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      roughness: 0.68,
-      metalness: 0.02,
+      roughness: 0.54,
+      metalness: 0.03,
       side: THREE.FrontSide,
     });
 
@@ -844,7 +844,7 @@ export class CharacterLibrary {
           { y: 0.262, rx: hp.browRx * 0.94, rz: hp.browRz * 0.96, offsetZ: 0.0, squareness: 0.22 },
           { y: hp.crownH, rx: hp.browRx * 0.62, rz: hp.browRz * 0.65, offsetZ: 0.008, squareness: 0.15 },
         ],
-        16,
+        20,
       );
     });
   }
@@ -869,7 +869,7 @@ export class CharacterLibrary {
         { y: 0.41, rx: (p.shoulderW * 0.51) * f, rz: (p.chestD * 0.54) * f, offsetZ: pecPush * 0.85, squareness: 0.5, sternumIndent: topRingCleft },
         { y: 0.485, rx: (p.shoulderW * 0.44) * f, rz: (p.chestD * 0.42) * f, offsetZ: 0.005, squareness: 0.4 },
       ],
-      12,
+      16,
     );
     });
   }
@@ -1402,7 +1402,7 @@ export class CharacterLibrary {
       headPivot.add(band);
       for (const s of [-1, 1]) {
         const cup = new THREE.Mesh(
-          this.getCachedGeo('hcup', () => new THREE.CylinderGeometry(0.042, 0.042, 0.028, 10)),
+          this.getCachedGeo('hcup', () => new THREE.CylinderGeometry(0.042, 0.042, 0.028, 16)),
           hpMat,
         );
         cup.rotation.z = Math.PI * 0.5;
@@ -1859,7 +1859,7 @@ export class CharacterLibrary {
           headPivot.add(tail);
         } else if (hairStyle === 'top_bun' && hatStyle === 'none') {
           const bun = new THREE.Mesh(
-            this.getCachedGeo('bun', () => new THREE.SphereGeometry(0.068, 10, 8)),
+            this.getCachedGeo('bun', () => new THREE.SphereGeometry(0.068, 14, 10)),
             hairMat,
           );
           bun.position.set(0, 0.355, 0.025);
@@ -1938,7 +1938,7 @@ export class CharacterLibrary {
       headPivot.add(band);
       const visor = new THREE.Mesh(
         this.getCachedGeo('cap_curved_brim', () => {
-          const g = new THREE.CylinderGeometry(0.116, 0.126, 0.016, 12, 1, false, Math.PI * 0.65, Math.PI * 0.7);
+          const g = new THREE.CylinderGeometry(0.116, 0.126, 0.016, 18, 1, false, Math.PI * 0.65, Math.PI * 0.7);
           g.scale(0.95, 1, 1.38);
           return g;
         }),

@@ -49,9 +49,12 @@ export class ThirdPersonCamera {
   private hasInitializedTarget = false;
   private desiredCamPos = new THREE.Vector3();
   private rayDir = new THREE.Vector3();
+  private shakeIntensity = 0;
+  private shakeTimer = 0;
+  private fovKick = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(60, aspect, 0.15, 540);
+    this.camera = new THREE.PerspectiveCamera(60, aspect, 0.15, 760);
   }
 
   public getYaw(): number {
@@ -66,6 +69,15 @@ export class ThirdPersonCamera {
     this.currentDistance = ON_FOOT_DISTANCE;
     this.currentFov = 60;
     this.hasInitializedTarget = false;
+  }
+
+  public addShake(intensity: number, durationSec = 0.24): void {
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+    this.shakeTimer = Math.max(this.shakeTimer, durationSec);
+  }
+
+  public addFovKick(deltaFov: number): void {
+    this.fovKick = THREE.MathUtils.clamp(this.fovKick + deltaFov, -6, 12);
   }
 
   public adjustZoom(delta: number): void {
@@ -294,9 +306,24 @@ export class ThirdPersonCamera {
       );
     }
 
-    // Subtle speed shake in vehicle mode at high speed
+    // Decay dynamic FOV kick smoothly for blink dash / force push / impacts
+    if (Math.abs(this.fovKick) > 0.01) {
+      this.fovKick = THREE.MathUtils.lerp(this.fovKick, 0, 1 - Math.exp(-8 * dt));
+      this.camera.fov = THREE.MathUtils.clamp(this.currentFov + this.fovKick, 48, 86);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Subtle speed shake + impulse event shake (explosions / spells / impacts)
     let shakeX = 0;
     let shakeY = 0;
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const falloff = this.shakeTimer > 0 ? this.shakeIntensity * Math.min(1, this.shakeTimer * 4.5) : 0;
+      const st = performance.now() * 0.065;
+      shakeX += Math.sin(st * 2.1) * falloff;
+      shakeY += Math.cos(st * 2.9) * falloff * 0.8;
+      if (this.shakeTimer === 0) this.shakeIntensity = 0;
+    }
     if (params.mode === 'vehicle') {
       const vSpeed = Math.abs(params.vehicleSpeed ?? 0);
       if (vSpeed > 18) {

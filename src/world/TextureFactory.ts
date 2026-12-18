@@ -22,7 +22,10 @@ function finalizeTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  const isTouch = typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0;
+  tex.anisotropy = isTouch ? 4 : 8;
   tex.needsUpdate = true;
   return tex;
 }

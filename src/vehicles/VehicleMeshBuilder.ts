@@ -57,8 +57,8 @@ export class VehicleMeshBuilder {
     this.glassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x203546,
-        roughness: 0.14,
-        metalness: 0.45,
+        roughness: 0.08,
+        metalness: 0.62,
         transparent: true,
         opacity: 0.36,
         depthWrite: false,
@@ -74,16 +74,16 @@ export class VehicleMeshBuilder {
       new THREE.MeshStandardMaterial({
         color: 0xfff5d6,
         emissive: 0xffe49e,
-        emissiveIntensity: 0.55,
-        roughness: 0.2,
+        emissiveIntensity: 0.92,
+        roughness: 0.16,
       }),
     );
     this.taxiSignMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffe27a,
         emissive: 0xffb829,
-        emissiveIntensity: 0.85,
-        roughness: 0.3,
+        emissiveIntensity: 1.15,
+        roughness: 0.22,
       }),
     );
     this.cargoBoxMat = this.trackMat(
@@ -117,8 +117,8 @@ export class VehicleMeshBuilder {
       mat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color,
-          roughness: 0.38,
-          metalness: 0.32,
+          roughness: 0.24,
+          metalness: 0.48,
         }),
       );
       this.paintMaterials.set(color, mat);

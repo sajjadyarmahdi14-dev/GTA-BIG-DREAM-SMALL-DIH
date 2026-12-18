@@ -42,7 +42,12 @@ import { WeaponManager } from '../weapons/WeaponManager.ts';
 import { WEAPON_ORDER, type WeaponId } from '../weapons/WeaponTypes.ts';
 import { WeaponWheelUI } from '../weapons/WeaponWheelUI.ts';
 import { WorldMapModalUI } from '../ui/WorldMapModalUI.ts';
+import { EventBus } from './EventBus.ts';
 import { FullscreenManager } from './FullscreenManager.ts';
+import { MagicSystem } from '../magic/MagicSystem.ts';
+import { SPELL_ORDER } from '../magic/SpellTypes.ts';
+import { MagicHUD } from '../ui/MagicHUD.ts';
+import { CoopClient } from '../net/CoopClient.ts';
 import { InputManager } from './InputManager.ts';
 import { SaveSystem } from './SaveSystem.ts';
 import { SettingsManager } from './Settings.ts';
@@ -58,7 +63,14 @@ export class Game {
   private sunOffset = new THREE.Vector3(65, 92, 42);
   private timeOfDay = new TimeOfDaySystem();
 
+  private events = new EventBus();
   private settingsManager = new SettingsManager();
+  private magicSystem!: MagicSystem;
+  private magicHUD!: MagicHUD;
+  private coopClient!: CoopClient;
+  private hitstopTimer = 0;
+  private magicKeyHandler!: (e: KeyboardEvent) => void;
+  private coopPanelEl: HTMLDivElement | null = null;
   private saveSystem = new SaveSystem();
   private audio = new AudioSystem();
   private vehicleAudio = new VehicleAudio(this.audio);
@@ -409,6 +421,97 @@ export class Game {
         this.hud.setDialogueOpen(false);
       }
     });
+
+    // Phase 14: Magic System, EventBus wiring, and offline-first Co-op Foundation
+    this.events.on('camera:shake', ({ intensity, durationSec }) => {
+      this.cameraController?.addShake(intensity, durationSec);
+    });
+    this.events.on('camera:fovKick', ({ deltaFov }) => {
+      this.cameraController?.addFovKick(deltaFov);
+    });
+    this.events.on('physics:hitstop', ({ durationSec }) => {
+      this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.06, durationSec));
+    });
+    this.events.on('ui:toast', ({ speaker, text, durationSec }) => {
+      this.showActivityToast(speaker, text, durationSec ?? 2.0);
+    });
+
+    this.magicSystem = new MagicSystem(this.scene, {
+      physics: this.physics,
+      worldInteraction: this.worldInteraction,
+      effects: this.effects,
+      audio: this.audio,
+      events: this.events,
+    });
+
+    const castActiveSpell = (): void => {
+      if (this.paused || this.isModalOrDialogueOpen()) return;
+      const p = this.player.getTelemetry();
+      const camDir = new THREE.Vector3();
+      this.cameraController.camera.getWorldDirection(camDir);
+      camDir.normalize();
+      this.magicSystem.castSelected({
+        playerX: p.x,
+        playerY: p.y,
+        playerZ: p.z,
+        playerYaw: p.yaw,
+        playerColliderHandle: this.player.collider.handle,
+        aimDirX: camDir.x,
+        aimDirY: camDir.y,
+        aimDirZ: camDir.z,
+        inVehicle: this.player.isInVehicle(),
+        healPlayer: (amount) => this.player.heal(amount, 20),
+        blinkPlayer: (toX, toY, toZ) => this.player.teleportTo(toX, toY, toZ),
+      });
+    };
+
+    this.magicHUD = new MagicHUD({
+      onSelect: (id) => this.magicSystem.selectSpell(id),
+      onCast: () => castActiveSpell(),
+    });
+
+    this.coopClient = new CoopClient(this.scene, this.events);
+    this.events.on('coop:spell', (ev) => {
+      this.magicSystem.playRemoteSpellFx(
+        ev.spellId,
+        ev.originX,
+        ev.originY,
+        ev.originZ,
+        ev.dirX,
+        ev.dirY,
+        ev.dirZ,
+        ev.targetX,
+        ev.targetY,
+        ev.targetZ,
+      );
+    });
+
+    this.magicKeyHandler = (e: KeyboardEvent): void => {
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (this.paused || this.isModalOrDialogueOpen()) return;
+      if (e.code === 'KeyG') {
+        castActiveSpell();
+      } else if (e.code === 'KeyQ') {
+        this.magicSystem.cycleSpell(1);
+      } else if (e.code === 'Digit6') {
+        this.magicSystem.selectSpell(SPELL_ORDER[0]);
+      } else if (e.code === 'Digit7') {
+        this.magicSystem.selectSpell(SPELL_ORDER[1]);
+      } else if (e.code === 'Digit8') {
+        this.magicSystem.selectSpell(SPELL_ORDER[2]);
+      } else if (e.code === 'Digit9') {
+        this.magicSystem.selectSpell(SPELL_ORDER[3]);
+      } else if (e.code === 'Digit0') {
+        this.magicSystem.selectSpell(SPELL_ORDER[4]);
+      } else if (e.code === 'Minus') {
+        this.magicSystem.selectSpell(SPELL_ORDER[5]);
+      }
+    };
+    window.addEventListener('keydown', this.magicKeyHandler);
+
+    this.mountCoopPausePanel();
     this.activityMinigame = new ActivityMinigame({
       onRepScored: (isPerfect, streak, reps, _target, kind) => {
         if (kind === 'dance') {
@@ -925,7 +1028,8 @@ export class Game {
   }
 
   private applyQuality(quality: QualityTier): void {
-    const maxDpr = quality === 'high' ? 2 : quality === 'medium' ? 1.35 : 1.1;
+    const isMobile = MobileControls.isTouchCapable();
+    const maxDpr = quality === 'high' ? (isMobile ? 1.75 : 2.0) : quality === 'medium' ? 1.35 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
 
     const inInterior = this.interiorManager?.isInsideInterior() ?? false;
@@ -987,6 +1091,7 @@ export class Game {
     this.input.setPaused(paused);
     this.audio.setPaused(paused);
     this.mobileControls.setPaused(paused);
+    this.magicHUD?.setVisible(!paused);
     this.pauseMenu.setVisible(paused);
     this.audio.playUiClick();
   }
@@ -3062,6 +3167,54 @@ export class Game {
     };
   }
 
+  private mountCoopPausePanel(): void {
+    const pauseMenuEl = document.getElementById('pause-menu');
+    if (!pauseMenuEl || this.coopPanelEl) return;
+    const card = pauseMenuEl.querySelector('.pause-card') ?? pauseMenuEl;
+    const box = document.createElement('div');
+    box.style.cssText =
+      'margin-top:10px;padding:10px;border-radius:10px;background:rgba(12,18,30,0.72);border:1px solid rgba(98,210,255,0.28);display:flex;flex-direction:column;gap:6px;';
+    const title = document.createElement('div');
+    title.textContent = 'PLAY WITH FRIENDS (CO-OP • OPTIONAL)';
+    title.style.cssText = 'font-size:11px;font-weight:800;letter-spacing:0.06em;color:#8cdfff;';
+    const status = document.createElement('div');
+    status.textContent = 'Status: Solo Offline (default)';
+    status.style.cssText = 'font-size:11px;color:#cfd9e8;';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+    const urlInput = document.createElement('input');
+    urlInput.type = 'text';
+    urlInput.placeholder = 'ws://192.168.1.x:8787';
+    urlInput.style.cssText =
+      'flex:1;min-width:140px;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:rgba(0,0,0,0.35);color:#fff;font-size:11px;';
+    const roomInput = document.createElement('input');
+    roomInput.type = 'text';
+    roomInput.value = 'jelly-1';
+    roomInput.placeholder = 'Room';
+    roomInput.style.cssText =
+      'width:76px;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:rgba(0,0,0,0.35);color:#fff;font-size:11px;';
+    const joinBtn = document.createElement('button');
+    joinBtn.type = 'button';
+    joinBtn.textContent = 'JOIN';
+    joinBtn.style.cssText =
+      'padding:5px 10px;border-radius:6px;border:1px solid #62d2ff;background:rgba(30,90,140,0.55);color:#fff;font-size:11px;font-weight:700;cursor:pointer;';
+    joinBtn.addEventListener('click', () => {
+      if (this.coopClient.getStatus().state === 'connected') {
+        this.coopClient.disconnect();
+      } else {
+        this.coopClient.connect(urlInput.value, roomInput.value, 'Player');
+      }
+    });
+    this.events.on('coop:status', (ev) => {
+      status.textContent = `Status: ${ev.detail ?? ev.state}`;
+      joinBtn.textContent = ev.state === 'connected' ? 'LEAVE' : 'JOIN';
+    });
+    row.append(urlInput, roomInput, joinBtn);
+    box.append(title, status, row);
+    card.appendChild(box);
+    this.coopPanelEl = box;
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
@@ -3070,6 +3223,12 @@ export class Game {
     window.visualViewport?.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('pagehide', this.handlePageHide);
+    if (this.magicKeyHandler) window.removeEventListener('keydown', this.magicKeyHandler);
+    this.magicSystem?.dispose();
+    this.magicHUD?.dispose();
+    this.coopClient?.dispose();
+    this.coopPanelEl?.remove();
+    this.events.clear();
     this.input.dispose();
     this.fullscreenManager?.dispose();
     this.weaponManager?.dispose();

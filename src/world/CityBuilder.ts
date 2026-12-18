@@ -267,6 +267,7 @@ export class CityBuilder {
     this.buildTerrainAndBoundaries();
     this.buildRoadNetwork();
     this.buildAllCityBlocks();
+    this.buildHorizonSkyline();
 
     const cityVertexMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -1251,12 +1252,54 @@ export class CityBuilder {
     roofCap.receiveShadow = true;
     this.rootGroup.add(roofCap);
 
-    // Stepped penthouse setback crown on tall towers for richer city skyline
+    // Stepped penthouse setback crown, upper tier & spire antennas on tall towers
     if (spec.h >= 15 && Math.min(spec.w, spec.d) >= 15) {
       const phW = spec.w * 0.58;
       const phD = spec.d * 0.58;
       const phH = Math.min(3.4, spec.h * 0.14);
       this.addVisualBoxOnly(spec.x, roofY + 0.35, spec.z, phW, phH, phD, roofMat, true, true);
+
+      // Upper mechanical crown tier on skyscrapers
+      if (spec.h >= 22) {
+        const crownW = phW * 0.56;
+        const crownD = phD * 0.56;
+        const crownH = 2.0;
+        const crownY = roofY + 0.35 + phH;
+        this.addVisualBoxOnly(spec.x, crownY, spec.z, crownW, crownH, crownD, this.darkMetalMat, false, true);
+
+        // Twin radio/cell spire antennas + red beacon cap
+        const spireH = 4.8 + (Math.abs(Math.sin(spec.x * 0.13 + spec.z * 0.09)) * 4.2);
+        const spire = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.08, 0.16, spireH, 6)),
+          this.darkMetalMat,
+        );
+        spire.position.set(spec.x + crownW * 0.22, crownY + crownH + spireH * 0.5, spec.z);
+        this.rootGroup.add(spire);
+
+        const beacon = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.28, 0.28, 0.28)),
+          this.neonPinkMat,
+        );
+        beacon.position.set(spec.x + crownW * 0.22, crownY + crownH + spireH + 0.12, spec.z);
+        this.rootGroup.add(beacon);
+      }
+
+      // Secondary rooftop chiller unit for authentic industrial silhouette
+      this.addVisualBoxOnly(
+        spec.x + spec.w * 0.2,
+        roofY + 0.35,
+        spec.z + spec.d * 0.2,
+        2.1,
+        1.1,
+        1.8,
+        this.concreteMat,
+        false,
+        true,
+      );
+    } else if (spec.h >= 8.5 && Math.min(spec.w, spec.d) >= 12) {
+      // Mid-rise architectural cornice band & rooftop skylight frame
+      this.addVisualBoxOnly(spec.x, roofY - 0.15, spec.z, spec.w + 0.72, 0.28, spec.d + 0.72, this.concreteMat, false, true);
+      this.addVisualBoxOnly(spec.x, roofY + 0.36, spec.z, Math.min(4.8, spec.w * 0.34), 0.38, Math.min(3.6, spec.d * 0.28), this.darkMetalMat, false, true);
     }
 
     if (spec.hasParapet) {
@@ -1329,6 +1372,14 @@ export class CityBuilder {
       const strip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(stripW, 0.26, 0.14)), neonMat);
       strip.position.set(spec.x, baseY + 4.45, spec.z + spec.d / 2 + 0.24);
       this.rootGroup.add(strip);
+
+      // Matching subtle rooftop neon crown bar for rich district skyline glow
+      const crownStrip = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(spec.w * 0.64, 0.22, 0.16)),
+        neonMat,
+      );
+      crownStrip.position.set(spec.x, roofY + 0.56, spec.z + spec.d / 2 + 0.16);
+      this.rootGroup.add(crownStrip);
     }
   }
 
@@ -1617,6 +1668,32 @@ export class CityBuilder {
       surface: 'PROP',
     });
     this.blueprint.vendingAnchors.push({ id, x, y: groundY, z, yaw });
+  }
+
+  private buildHorizonSkyline(): void {
+    // Lightweight distant skyline ring (visual-only, zero colliders, auto-batched for mobile FPS)
+    const count = 32;
+    const baseRadius = 468;
+    const palette = [0x6f7f96, 0x5c6d84, 0x7a889b, 0x4f5f75, 0x8792a1];
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2;
+      const hash = Math.abs(Math.sin(i * 12.9898 + 78.233));
+      const r = baseRadius + (hash * 42);
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const w = 24 + (hash * 22);
+      const d = 22 + (((i * 7) % 11) * 1.9);
+      const h = 38 + (Math.abs(Math.cos(i * 3.17)) * 74);
+      const mat = this.getTintMat(palette[i % palette.length], 0.88, 0.14);
+
+      this.addVisualBoxOnly(x, -0.5, z, w, h, d, mat, false, false);
+      if (i % 2 === 0) {
+        this.addVisualBoxOnly(x, h - 0.5, z, w * 0.62, 10 + (hash * 12), d * 0.62, mat, false, false);
+      }
+      if (i % 4 === 0) {
+        this.addVisualBoxOnly(x, h + 9.5, z, 0.9, 14, 0.9, this.darkMetalMat, false, false);
+      }
+    }
   }
 
   public dispose(): void {
